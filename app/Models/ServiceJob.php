@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+#[Fillable([
+    'job_number',
+    'customer_id',
+    'service_id',
+    'sale_id',
+    'customer_contact',
+    'device_type',
+    'device_brand',
+    'device_model',
+    'serial_number',
+    'reported_problem',
+    'requested_service',
+    'service_price',
+    'expected_completion_at',
+    'status',
+    'payment_status',
+    'service_notes',
+    'created_by',
+    'completed_at',
+    'released_at',
+])]
+class ServiceJob extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'service_price' => 'decimal:2',
+            'expected_completion_at' => 'datetime',
+            'completed_at' => 'datetime',
+            'released_at' => 'datetime',
+        ];
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function sale(): BelongsTo
+    {
+        return $this->belongsTo(Sale::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function assignments(): HasMany
+    {
+        return $this->hasMany(ServiceAssignment::class);
+    }
+
+    public function updates(): HasMany
+    {
+        return $this->hasMany(ServiceJobUpdate::class);
+    }
+
+    public function partsUsed(): HasMany
+    {
+        return $this->hasMany(ServicePartUsed::class);
+    }
+}

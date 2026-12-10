@@ -1,0 +1,246 @@
+<?php
+
+namespace App\Http\Controllers\Sales;
+
+use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
+use App\Models\Customer;
+use App\Models\InventoryMovement;
+use App\Models\Payment;
+use App\Models\Product;
+use App\Models\Sale;
+use App\Models\SaleItem;
+use App\Services\VatCalculator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+
+class SaleController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+        $search = trim($filters['search'] ?? '');
+
+        $sales = Sale::query()
+            ->with(['customer', 'cashier'])
+            ->when($search !== '', function (Builder $query) use ($search): void {
+                $query->where(function (Builder $query) use ($search): void {
+                    $query->where('sale_number', 'like', '%'.$search.'%')
+                        ->orWhereHas('customer', fn (Builder $customers) => $customers
+                            ->where('name', 'like', '%'.$search.'%'));
+                });
+            })
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        $completedSalesToday = Sale::query()
+            ->where('status', 'completed')
+            ->whereDate('completed_at', today());
+
+        return view('sales.index', [
+            'sales' => $sales,
+            'search' => $search,
+            'saleCountToday' => (clone $completedSalesToday)->count(),
+            'salesTotalToday' => (clone $completedSalesToday)->sum('total'),
+        ]);
+    }
+
+    public function create(): View
+    {
+        return view('sales.create', [
+            'vatRatePercent' => VatCalculator::RATE_PERCENT,
+            'products' => Product::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'sku', 'barcode', 'name', 'selling_price', 'stock_on_hand', 'tracks_inventory']),
+            'customers' => Customer::query()->orderBy('name')->get(['id', 'name', 'phone']),
+        ]);
+    }
+
+    public function store(Request $request, VatCalculator $vatCalculator): RedirectResponse
+    {
+        $validated = $request->validate([
+            'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'payment_method' => ['required', Rule::in(['cash', 'card', 'bank_transfer', 'mobile_wallet'])],
+            'amount_tendered' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
+            'reference_number' => [
+                Rule::requiredIf(in_array($request->input('payment_method'), ['card', 'bank_transfer', 'mobile_wallet'], true)),
+                'nullable',
+                'string',
+                'max:120',
+            ],
+            'items' => ['required', 'array', 'min:1', 'max:40'],
+            'items.*' => ['required', 'array:product_id,quantity'],
+            'items.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
+            'items.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,3'],
+        ]);
+
+        $sale = DB::transaction(function () use ($validated, $request, $vatCalculator): Sale {
+            $products = Product::query()
+                ->whereKey(collect($validated['items'])->pluck('product_id'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            if ($products->count() !== count($validated['items'])) {
+                throw ValidationException::withMessages([
+                    'items' => 'A selected product is no longer available.',
+                ]);
+            }
+
+            $lines = [];
+            $grossTotalCents = 0;
+
+            foreach ($validated['items'] as $index => $item) {
+                $product = $products->get((int) $item['product_id']);
+
+                if (! $product->is_active) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.product_id" => 'This product is no longer available.',
+                    ]);
+                }
+
+                $quantityMilliUnits = (int) round((float) $item['quantity'] * 1000);
+                $stockMilliUnits = (int) round((float) $product->stock_on_hand * 1000);
+
+                if ($product->tracks_inventory && $stockMilliUnits < $quantityMilliUnits) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.quantity" => "Not enough stock for {$product->name}.",
+                    ]);
+                }
+
+                $unitPriceCents = (int) round((float) $product->selling_price * 100);
+                $lineTotalCents = (int) round($quantityMilliUnits * $unitPriceCents / 1000);
+                $grossTotalCents += $lineTotalCents;
+                $lines[] = [
+                    'product' => $product,
+                    'quantity_milli_units' => $quantityMilliUnits,
+                    'line_total_cents' => $lineTotalCents,
+                    'unit_price_cents' => $unitPriceCents,
+                ];
+            }
+
+            if ($grossTotalCents === 0) {
+                throw ValidationException::withMessages([
+                    'items' => 'The sale total must be greater than zero.',
+                ]);
+            }
+
+            ['subtotal_cents' => $subtotalCents, 'tax_cents' => $taxCents] = $vatCalculator->splitInclusiveAmount($grossTotalCents);
+            $tenderedCents = (int) round((float) $validated['amount_tendered'] * 100);
+            $isCashPayment = $validated['payment_method'] === 'cash';
+
+            if ($tenderedCents < $grossTotalCents) {
+                throw ValidationException::withMessages([
+                    'amount_tendered' => 'The amount tendered must cover the sale total.',
+                ]);
+            }
+
+            if (! $isCashPayment && $tenderedCents !== $grossTotalCents) {
+                throw ValidationException::withMessages([
+                    'amount_tendered' => 'Non-cash payments must match the sale total exactly.',
+                ]);
+            }
+
+            $sale = Sale::query()->create([
+                'sale_number' => 'PENDING-'.Str::ulid(),
+                'customer_id' => $validated['customer_id'] ?? null,
+                'cashier_id' => $request->user()->id,
+                'status' => 'completed',
+                'subtotal' => $subtotalCents / 100,
+                'discount_amount' => 0,
+                'tax_amount' => $taxCents / 100,
+                'total' => $grossTotalCents / 100,
+                'tendered_amount' => $tenderedCents / 100,
+                'change_amount' => ($isCashPayment ? $tenderedCents - $grossTotalCents : 0) / 100,
+                'payment_status' => 'paid',
+                'completed_at' => now(),
+            ]);
+            $sale->sale_number = 'POS-'.now()->format('Ymd').'-'.str_pad((string) $sale->id, 8, '0', STR_PAD_LEFT);
+            $sale->save();
+
+            foreach ($lines as $line) {
+                /** @var Product $product */
+                $product = $line['product'];
+                $quantity = $line['quantity_milli_units'] / 1000;
+                $lineTotal = $line['line_total_cents'] / 100;
+
+                SaleItem::query()->create([
+                    'sale_id' => $sale->id,
+                    'item_type' => 'product',
+                    'product_id' => $product->id,
+                    'description' => $product->name,
+                    'quantity' => $quantity,
+                    'unit_price' => $line['unit_price_cents'] / 100,
+                    'unit_cost' => $product->purchase_price,
+                    'discount_amount' => 0,
+                    'line_total' => $lineTotal,
+                ]);
+
+                if ($product->tracks_inventory) {
+                    $product->stock_on_hand = ((int) round((float) $product->stock_on_hand * 1000)
+                        - $line['quantity_milli_units']) / 1000;
+                    $product->save();
+
+                    InventoryMovement::query()->create([
+                        'product_id' => $product->id,
+                        'movement_type' => 'sale',
+                        'quantity' => -$quantity,
+                        'unit_cost' => $product->purchase_price,
+                        'reference_type' => Sale::class,
+                        'reference_id' => $sale->id,
+                        'performed_by' => $request->user()->id,
+                        'notes' => 'Sold on '.$sale->sale_number.'.',
+                    ]);
+                }
+            }
+
+            Payment::query()->create([
+                'sale_id' => $sale->id,
+                'method' => $validated['payment_method'],
+                'amount' => $grossTotalCents / 100,
+                'reference_number' => $validated['reference_number'] ?? null,
+                'status' => 'completed',
+                'received_by' => $request->user()->id,
+                'paid_at' => now(),
+            ]);
+
+            ActivityLog::query()->create([
+                'user_id' => $request->user()->id,
+                'action' => 'sales.completed',
+                'subject_type' => Sale::class,
+                'subject_id' => $sale->id,
+                'details' => [
+                    'sale_number' => $sale->sale_number,
+                    'total' => $sale->total,
+                    'payment_method' => $validated['payment_method'],
+                ],
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+
+            return $sale;
+        });
+
+        return redirect()
+            ->route('sales.show', $sale)
+            ->with('status', 'Sale completed.');
+    }
+
+    public function show(Sale $sale): View
+    {
+        $sale->load(['customer', 'cashier', 'items.product', 'payments']);
+
+        return view('sales.show', ['sale' => $sale]);
+    }
+}

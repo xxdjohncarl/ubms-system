@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+
+#[Fillable([
+    'group',
+    'key',
+    'value',
+    'updated_by',
+])]
+class SystemSetting extends Model
+{
+    /**
+     * @return array{company_name: string, contact_email: string, contact_phone: string, address: string, receipt_footer: string}
+     */
+    public static function companyProfile(): array
+    {
+        $profile = static::query()
+            ->where('group', 'company')
+            ->where('key', 'profile')
+            ->first()?->value ?? [];
+
+        return array_replace([
+            'company_name' => 'High-End Retail',
+            'contact_email' => '',
+            'contact_phone' => '',
+            'address' => '',
+            'receipt_footer' => 'Thank you for your purchase.',
+        ], $profile);
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'value' => 'array',
+        ];
+    }
+}

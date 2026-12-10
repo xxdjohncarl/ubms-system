@@ -1,0 +1,556 @@
+<?php
+
+namespace App\Http\Controllers\Hr;
+
+use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
+use App\Models\CashAdvance;
+use App\Models\CashAdvanceRepayment;
+use App\Models\Employee;
+use App\Models\Payroll;
+use App\Models\PayrollDetail;
+use App\Models\PayrollPeriod;
+use App\Services\Hr\PayrollCalculationService;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+
+class PayrollController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $filters = $request->validate([
+            'year' => ['nullable', 'integer', 'min:2000', 'max:2200'],
+            'period_id' => ['nullable', 'integer', 'exists:payroll_periods,id'],
+        ]);
+        $year = (int) ($filters['year'] ?? now()->year);
+        $periodQuery = PayrollPeriod::query()->whereYear('starts_on', $year);
+        $periods = (clone $periodQuery)
+            ->withCount(['payrolls as employee_count'])
+            ->withSum('payrolls as gross_total', 'gross_pay')
+            ->withSum('payrolls as deductions_total', 'deductions')
+            ->withSum('payrolls as net_total', 'net_pay')
+            ->withSum('payrolls as employer_contributions_total', 'employer_contributions')
+            ->withCount(['payrolls as paid_count' => fn (Builder $query) => $query->where('payment_status', 'paid')])
+            ->latest('starts_on')
+            ->paginate(12)
+            ->withQueryString();
+
+        $selectedPeriod = null;
+        if (isset($filters['period_id'])) {
+            $selectedPeriod = PayrollPeriod::query()
+                ->whereYear('starts_on', $year)
+                ->find($filters['period_id']);
+        }
+        $selectedPeriod ??= (clone $periodQuery)->latest('starts_on')->first();
+
+        $payrolls = $selectedPeriod
+            ? $selectedPeriod->payrolls()->with('employee')->orderBy('employee_id')->get()
+            : collect();
+
+        $analytics = Payroll::query()
+            ->whereHas('period', fn (Builder $query) => $query->whereYear('starts_on', $year))
+            ->selectRaw('
+                COALESCE(SUM(gross_pay), 0) as gross_total,
+                COALESCE(SUM(deductions), 0) as deductions_total,
+                COALESCE(SUM(net_pay), 0) as net_total,
+                COALESCE(SUM(employer_contributions), 0) as employer_contributions_total,
+                COALESCE(SUM(CASE WHEN payment_status = ? THEN net_pay ELSE 0 END), 0) as paid_total,
+                SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as paid_count,
+                SUM(CASE WHEN payment_status != ? THEN 1 ELSE 0 END) as unpaid_count
+            ', ['paid', 'paid', 'paid'])
+            ->first();
+
+        return view('payroll.index', [
+            'year' => $year,
+            'periods' => $periods,
+            'selectedPeriod' => $selectedPeriod,
+            'payrolls' => $payrolls,
+            'analytics' => $analytics,
+            'outstandingAdvances' => CashAdvance::query()->where('status', 'approved')->sum('balance'),
+            'advances' => CashAdvance::query()->with('employee')
+                ->latest('created_at')
+                ->limit(12)
+                ->get(),
+            'employees' => Employee::query()
+                ->where('status', 'active')
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get(),
+            'canManage' => $request->user()->hasPermission('payroll.manage'),
+        ]);
+    }
+
+    public function storePeriod(Request $request, PayrollCalculationService $calculations): RedirectResponse
+    {
+        $validated = $request->validate([
+            'starts_on' => ['required', 'date'],
+            'ends_on' => ['required', 'date', 'after:starts_on'],
+            'pay_date' => ['nullable', 'date', 'after_or_equal:ends_on'],
+        ]);
+        $startsOn = Carbon::parse($validated['starts_on']);
+        $endsOn = Carbon::parse($validated['ends_on']);
+        $sameMonth = $startsOn->format('Y-m') === $endsOn->format('Y-m');
+        $firstCutoff = $sameMonth && $startsOn->day === 1 && $endsOn->day === 15;
+        $lastDayOfMonth = $endsOn->copy()->endOfMonth()->day;
+        $secondCutoff = $sameMonth && $startsOn->day === 16 && $endsOn->day === $lastDayOfMonth;
+
+        if (! $firstCutoff && ! $secondCutoff) {
+            throw ValidationException::withMessages([
+                'starts_on' => 'Choose a semi-monthly period: day 1–15 or day 16 through the last day of the same month.',
+            ]);
+        }
+
+        $employees = Employee::query()->where('status', 'active')->orderBy('id')->get();
+        if ($employees->isEmpty()) {
+            throw ValidationException::withMessages([
+                'starts_on' => 'Add an active employee before creating a payroll period.',
+            ]);
+        }
+
+        $existingPeriod = PayrollPeriod::query()
+            ->whereDate('starts_on', $startsOn->toDateString())
+            ->whereDate('ends_on', $endsOn->toDateString())
+            ->exists();
+        if ($existingPeriod) {
+            throw ValidationException::withMessages([
+                'starts_on' => 'A payroll period already exists for these dates.',
+            ]);
+        }
+
+        $period = DB::transaction(function () use ($validated, $employees, $startsOn, $endsOn, $calculations, $request, $firstCutoff): PayrollPeriod {
+            $period = PayrollPeriod::query()->create([
+                'name' => $startsOn->format('M j').' - '.$endsOn->format('M j, Y'),
+                'starts_on' => $startsOn->toDateString(),
+                'ends_on' => $endsOn->toDateString(),
+                'pay_date' => $validated['pay_date'] ?? null,
+                'status' => 'draft',
+                'created_by' => $request->user()->id,
+            ]);
+
+            foreach ($employees as $employee) {
+                $monthlySalaryCents = $calculations->toCents($employee->basic_salary);
+                $basicPayCents = $calculations->semiMonthlyBasicPay(
+                    $employee->basic_salary,
+                    $firstCutoff ? 1 : 2,
+                );
+                $basicPay = $calculations->fromCents($basicPayCents);
+                $cutoff = $firstCutoff ? 1 : 2;
+                $statutory = $calculations->statutoryForSemiMonthlyPay(
+                    $monthlySalaryCents,
+                    $basicPayCents,
+                    $cutoff,
+                );
+                $statutoryDeductionsCents = array_sum($statutory['employee_deductions']);
+                $employerContributionsCents = array_sum($statutory['employer_contributions']);
+                $totals = $calculations->totals(
+                    $basicPayCents,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    $statutoryDeductionsCents,
+                );
+                if ($totals['net_pay'] < 0) {
+                    throw ValidationException::withMessages([
+                        'starts_on' => $employee->fullName().' has statutory deductions that exceed their basic pay for this cutoff. Review the salary before generating payroll.',
+                    ]);
+                }
+
+                $payroll = Payroll::query()->create([
+                    'payroll_period_id' => $period->id,
+                    'employee_id' => $employee->id,
+                    'basic_pay' => $basicPay,
+                    'gross_pay' => $calculations->fromCents($totals['gross_pay']),
+                    'deductions' => $calculations->fromCents($totals['deductions']),
+                    'net_pay' => $calculations->fromCents($totals['net_pay']),
+                    'employer_contributions' => $calculations->fromCents($employerContributionsCents),
+                    'payment_status' => 'unpaid',
+                ]);
+                PayrollDetail::query()->create([
+                    'payroll_id' => $payroll->id,
+                    'component_type' => 'earning',
+                    'description' => 'Basic pay',
+                    'amount' => $basicPay,
+                    'calculation_data' => [
+                        'monthly_salary' => $employee->basic_salary,
+                        'cutoff' => $cutoff,
+                    ],
+                ]);
+                $this->storeStatutoryDetails($payroll, $statutory, $calculations);
+            }
+
+            $this->logActivity($request, 'hr.payroll_period_created', $period, [
+                'starts_on' => $period->starts_on->toDateString(),
+                'ends_on' => $period->ends_on->toDateString(),
+                'employee_count' => $employees->count(),
+            ]);
+
+            return $period;
+        });
+
+        return redirect()
+            ->route('payroll.index', ['year' => $startsOn->year, 'period_id' => $period->id])
+            ->with('status', 'Payroll period created with semi-monthly basic pay.');
+    }
+
+    public function storeAdvance(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2', 'max:999999999999.99'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $advance = DB::transaction(function () use ($request, $validated): CashAdvance {
+            $employee = Employee::query()->lockForUpdate()->findOrFail($validated['employee_id']);
+            if ($employee->status !== 'active') {
+                throw ValidationException::withMessages([
+                    'employee_id' => 'Cash advances can only be issued to active employees.',
+                ]);
+            }
+
+            $advance = CashAdvance::query()->create([
+                'employee_id' => $employee->id,
+                'amount' => $validated['amount'],
+                'balance' => $validated['amount'],
+                'reason' => $validated['reason'],
+                'status' => 'approved',
+                'approved_by' => $request->user()->id,
+                'approved_at' => now(),
+            ]);
+
+            $this->logActivity($request, 'hr.cash_advance_issued', $advance, [
+                'employee_id' => $employee->id,
+                'amount' => $advance->amount,
+            ]);
+
+            return $advance;
+        });
+
+        return redirect()
+            ->route('payroll.index', ['year' => now()->year])
+            ->with('status', 'Cash advance recorded and approved.');
+    }
+
+    public function edit(Payroll $payroll): View
+    {
+        $payroll->load(['employee', 'period', 'details']);
+
+        abort_unless($payroll->payment_status === 'unpaid' && $payroll->period->status === 'draft', 404);
+
+        $advances = CashAdvance::query()
+            ->where('employee_id', $payroll->employee_id)
+            ->where('status', 'approved')
+            ->where('balance', '>', 0)
+            ->orderBy('created_at')
+            ->get();
+        $savedRepayments = $payroll->details
+            ->where('component_type', 'advance_repayment')
+            ->mapWithKeys(fn (PayrollDetail $detail): array => [
+                $detail->calculation_data['cash_advance_id'] => $detail->amount,
+            ]);
+        $hasStatutoryCalculations = $this->hasStatutoryCalculations($payroll);
+
+        return view('payroll.edit', [
+            'payroll' => $payroll,
+            'advances' => $advances,
+            'savedRepayments' => $savedRepayments,
+            'hasStatutoryCalculations' => $hasStatutoryCalculations,
+        ]);
+    }
+
+    public function update(Request $request, Payroll $payroll, PayrollCalculationService $calculations): RedirectResponse
+    {
+        $validated = $request->validate([
+            'overtime_pay' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
+            'holiday_pay' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
+            'allowances' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
+            'manual_deductions' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
+            'advance_repayments' => ['nullable', 'array'],
+            'advance_repayments.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
+        ]);
+
+        DB::transaction(function () use ($request, $payroll, $validated, $calculations): void {
+            $lockedPayroll = Payroll::query()->lockForUpdate()->findOrFail($payroll->id);
+            $period = PayrollPeriod::query()->lockForUpdate()->findOrFail($lockedPayroll->payroll_period_id);
+            if ($lockedPayroll->payment_status !== 'unpaid' || $period->status !== 'draft') {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Only unpaid payroll records in a draft period can be changed.',
+                ]);
+            }
+
+            $repaymentInputs = $validated['advance_repayments'] ?? [];
+            $advanceIds = array_map('intval', array_keys($repaymentInputs));
+            $advances = $advanceIds === []
+                ? collect()
+                : CashAdvance::query()
+                    ->whereKey($advanceIds)
+                    ->where('employee_id', $lockedPayroll->employee_id)
+                    ->where('status', 'approved')
+                    ->where('balance', '>', 0)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+            if ($advances->count() !== count(array_unique($advanceIds))) {
+                throw ValidationException::withMessages([
+                    'advance_repayments' => 'One or more selected cash advances are no longer available for this employee.',
+                ]);
+            }
+
+            $advanceRepaymentCents = 0;
+            $normalizedRepayments = [];
+            foreach ($repaymentInputs as $advanceId => $amount) {
+                $repaymentCents = $calculations->toCents($amount ?? 0);
+                if ($repaymentCents === 0) {
+                    continue;
+                }
+
+                $advance = $advances->get((int) $advanceId);
+                if ($repaymentCents > $calculations->toCents($advance->balance)) {
+                    throw ValidationException::withMessages([
+                        "advance_repayments.{$advanceId}" => 'The installment cannot exceed the remaining cash advance balance.',
+                    ]);
+                }
+
+                $advanceRepaymentCents += $repaymentCents;
+                $normalizedRepayments[(int) $advanceId] = $repaymentCents;
+            }
+
+            $basicPayCents = $calculations->toCents($lockedPayroll->basic_pay);
+            $overtimePayCents = $calculations->toCents($validated['overtime_pay']);
+            $holidayPayCents = $calculations->toCents($validated['holiday_pay']);
+            $allowancesCents = $calculations->toCents($validated['allowances']);
+            $manualDeductionsCents = $calculations->toCents($validated['manual_deductions']);
+            $grossPayCents = $basicPayCents + $overtimePayCents + $holidayPayCents + $allowancesCents;
+            $cutoff = $period->starts_on->day === 1 ? 1 : 2;
+            $statutory = $calculations->statutoryForSemiMonthlyPay(
+                $calculations->toCents($lockedPayroll->employee()->value('basic_salary')),
+                $grossPayCents,
+                $cutoff,
+            );
+            $statutoryDeductionsCents = array_sum($statutory['employee_deductions']);
+            $employerContributionsCents = array_sum($statutory['employer_contributions']);
+            $totals = $calculations->totals(
+                $basicPayCents,
+                $overtimePayCents,
+                $holidayPayCents,
+                $allowancesCents,
+                $manualDeductionsCents,
+                $advanceRepaymentCents,
+                $statutoryDeductionsCents,
+            );
+
+            if ($totals['net_pay'] < 0) {
+                throw ValidationException::withMessages([
+                    'manual_deductions' => 'Total deductions, including cash advance installments, cannot exceed gross pay.',
+                ]);
+            }
+
+            $lockedPayroll->update([
+                'overtime_pay' => $calculations->fromCents($overtimePayCents),
+                'holiday_pay' => $calculations->fromCents($holidayPayCents),
+                'allowances' => $calculations->fromCents($allowancesCents),
+                'gross_pay' => $calculations->fromCents($totals['gross_pay']),
+                'deductions' => $calculations->fromCents($totals['deductions']),
+                'net_pay' => $calculations->fromCents($totals['net_pay']),
+                'employer_contributions' => $calculations->fromCents($employerContributionsCents),
+            ]);
+
+            $lockedPayroll->details()->delete();
+            $this->storeDetail($lockedPayroll, 'earning', 'Basic pay', $basicPayCents, $calculations, [
+                'monthly_salary' => $lockedPayroll->employee()->value('basic_salary'),
+            ]);
+            $this->storeDetail($lockedPayroll, 'earning', 'Overtime pay', $overtimePayCents, $calculations);
+            $this->storeDetail($lockedPayroll, 'earning', 'Holiday pay', $holidayPayCents, $calculations);
+            $this->storeDetail($lockedPayroll, 'earning', 'Allowances', $allowancesCents, $calculations);
+            $this->storeDetail($lockedPayroll, 'manual_deduction', 'Manual deductions', $manualDeductionsCents, $calculations);
+
+            foreach ($normalizedRepayments as $advanceId => $amountCents) {
+                $advance = $advances->get($advanceId);
+                $this->storeDetail(
+                    $lockedPayroll,
+                    'advance_repayment',
+                    'Cash advance installment - '.$advance->reason,
+                    $amountCents,
+                    $calculations,
+                    ['cash_advance_id' => $advance->id],
+                );
+            }
+            $this->storeStatutoryDetails($lockedPayroll, $statutory, $calculations);
+
+            $this->logActivity($request, 'hr.payroll_calculated', $lockedPayroll, [
+                'gross_pay' => $lockedPayroll->gross_pay,
+                'deductions' => $lockedPayroll->deductions,
+                'net_pay' => $lockedPayroll->net_pay,
+                'employer_contributions' => $lockedPayroll->employer_contributions,
+            ]);
+        });
+
+        return redirect()
+            ->route('payroll.index', ['year' => $payroll->period->starts_on->year, 'period_id' => $payroll->payroll_period_id])
+            ->with('status', 'Payroll calculation saved.');
+    }
+
+    public function markPaid(Request $request, Payroll $payroll, PayrollCalculationService $calculations): RedirectResponse
+    {
+        DB::transaction(function () use ($request, $payroll, $calculations): void {
+            $lockedPayroll = Payroll::query()->lockForUpdate()->findOrFail($payroll->id);
+            $period = PayrollPeriod::query()->lockForUpdate()->findOrFail($lockedPayroll->payroll_period_id);
+            if ($lockedPayroll->payment_status !== 'unpaid' || $period->status !== 'draft') {
+                throw ValidationException::withMessages([
+                    'payroll' => 'This payroll has already been paid or its period is closed.',
+                ]);
+            }
+
+            if (! $this->hasStatutoryCalculations($lockedPayroll)) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Save this payroll calculation before marking it paid so statutory deductions and employer contributions are recorded.',
+                ]);
+            }
+
+            if ((int) $calculations->toCents($lockedPayroll->net_pay) < 0) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Payroll cannot be marked paid while the net amount is negative.',
+                ]);
+            }
+
+            $repaymentDetails = $lockedPayroll->details()
+                ->where('component_type', 'advance_repayment')
+                ->lockForUpdate()
+                ->get();
+            foreach ($repaymentDetails as $detail) {
+                $advanceId = (int) ($detail->calculation_data['cash_advance_id'] ?? 0);
+                $advance = CashAdvance::query()->lockForUpdate()->find($advanceId);
+                $repaymentCents = $calculations->toCents($detail->amount);
+
+                if ($advance === null || $advance->employee_id !== $lockedPayroll->employee_id || $advance->status !== 'approved') {
+                    throw ValidationException::withMessages([
+                        'payroll' => 'A cash advance linked to this payroll is no longer available.',
+                    ]);
+                }
+                if ($repaymentCents > $calculations->toCents($advance->balance)) {
+                    throw ValidationException::withMessages([
+                        'payroll' => 'A cash advance balance changed after payroll was calculated. Recalculate this payroll.',
+                    ]);
+                }
+
+                CashAdvanceRepayment::query()->create([
+                    'cash_advance_id' => $advance->id,
+                    'payroll_id' => $lockedPayroll->id,
+                    'amount' => $calculations->fromCents($repaymentCents),
+                    'recorded_by' => $request->user()->id,
+                    'paid_at' => now(),
+                ]);
+                $newBalanceCents = $calculations->toCents($advance->balance) - $repaymentCents;
+                $advance->update([
+                    'balance' => $calculations->fromCents($newBalanceCents),
+                    'status' => $newBalanceCents === 0 ? 'settled' : 'approved',
+                ]);
+            }
+
+            $lockedPayroll->update([
+                'payment_status' => 'paid',
+                'paid_at' => now(),
+            ]);
+
+            if (! $period->payrolls()->where('payment_status', '!=', 'paid')->exists()) {
+                $period->update(['status' => 'paid']);
+            }
+
+            $this->logActivity($request, 'hr.payroll_paid', $lockedPayroll, [
+                'employee_id' => $lockedPayroll->employee_id,
+                'net_pay' => $lockedPayroll->net_pay,
+            ]);
+        });
+
+        return redirect()
+            ->route('payroll.index', ['year' => $payroll->period->starts_on->year, 'period_id' => $payroll->payroll_period_id])
+            ->with('status', 'Payroll marked paid; cash advance installments were applied.');
+    }
+
+    private function hasStatutoryCalculations(Payroll $payroll): bool
+    {
+        $hasEmployeeContributions = $payroll->details()
+            ->where('component_type', 'statutory_deduction')
+            ->whereIn('description', [
+                'SSS employee contribution',
+                'PhilHealth employee contribution',
+            ])
+            ->count() === 2;
+        $hasEmployerContributions = $payroll->details()
+            ->where('component_type', 'employer_contribution')
+            ->exists();
+
+        return $hasEmployeeContributions && $hasEmployerContributions;
+    }
+
+    /**
+     * @param  array<string, int|string>  $calculationData
+     */
+    private function storeDetail(
+        Payroll $payroll,
+        string $componentType,
+        string $description,
+        int $amountCents,
+        PayrollCalculationService $calculations,
+        array $calculationData = [],
+    ): void {
+        if ($amountCents <= 0) {
+            return;
+        }
+
+        $payroll->details()->create([
+            'component_type' => $componentType,
+            'description' => $description,
+            'amount' => $calculations->fromCents($amountCents),
+            'calculation_data' => $calculationData === [] ? null : $calculationData,
+        ]);
+    }
+
+    /**
+     * @param  array{
+     *     employee_deductions: array{sss: int, philhealth: int, pagibig: int, withholding_tax: int},
+     *     employer_contributions: array{sss: int, sss_ec: int, philhealth: int, pagibig: int},
+     *     taxable_compensation: int,
+     *     calculation_data: array<string, array<string, int|string>>
+     * }  $statutory
+     */
+    private function storeStatutoryDetails(
+        Payroll $payroll,
+        array $statutory,
+        PayrollCalculationService $calculations,
+    ): void {
+        $data = $statutory['calculation_data'];
+        $this->storeDetail($payroll, 'statutory_deduction', 'SSS employee contribution', $statutory['employee_deductions']['sss'], $calculations, $data['sss'] + ['portion' => 'employee']);
+        $this->storeDetail($payroll, 'statutory_deduction', 'PhilHealth employee contribution', $statutory['employee_deductions']['philhealth'], $calculations, $data['philhealth'] + ['portion' => 'employee']);
+        $this->storeDetail($payroll, 'statutory_deduction', 'Pag-IBIG employee contribution', $statutory['employee_deductions']['pagibig'], $calculations, $data['pagibig'] + ['portion' => 'employee']);
+        $this->storeDetail($payroll, 'income_tax', 'Withholding income tax', $statutory['employee_deductions']['withholding_tax'], $calculations, $data['withholding_tax']);
+        $this->storeDetail($payroll, 'employer_contribution', 'SSS employer contribution', $statutory['employer_contributions']['sss'], $calculations, $data['sss'] + ['portion' => 'employer']);
+        $this->storeDetail($payroll, 'employer_contribution', 'SSS employer compensation contribution', $statutory['employer_contributions']['sss_ec'], $calculations, $data['sss'] + ['portion' => 'employer_ec']);
+        $this->storeDetail($payroll, 'employer_contribution', 'PhilHealth employer contribution', $statutory['employer_contributions']['philhealth'], $calculations, $data['philhealth'] + ['portion' => 'employer']);
+        $this->storeDetail($payroll, 'employer_contribution', 'Pag-IBIG employer contribution', $statutory['employer_contributions']['pagibig'], $calculations, $data['pagibig'] + ['portion' => 'employer']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $details
+     */
+    private function logActivity(Request $request, string $action, PayrollPeriod|Payroll|CashAdvance $subject, array $details): void
+    {
+        ActivityLog::query()->create([
+            'user_id' => $request->user()->id,
+            'action' => $action,
+            'subject_type' => $subject::class,
+            'subject_id' => $subject->id,
+            'details' => $details,
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
+    }
+}
