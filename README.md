@@ -53,6 +53,53 @@ Connect the repository to Railway and use the root `Dockerfile`. Add a Railway P
 
 Keep one replica while local uploaded images use the `/data` volume. Configure production variables and follow [RAILWAY_DEPLOYMENT.md](./RAILWAY_DEPLOYMENT.md) for the beginner-friendly PostgreSQL setup and safe SQLite data import.
 
+## Render deployment
+
+This Render configuration keeps SQLite. In the Render Dashboard, create a **Web Service** from this GitHub repository, select branch `main`, choose **Docker**, and set **Dockerfile Path** to `Dockerfile.render`. Do not use the root Railway `Dockerfile` or set a custom Docker command.
+
+Attach a **paid persistent disk** mounted at `/data`. Render's filesystem is otherwise ephemeral, and persistent disks are not available on its free web-service plan. Without the disk, database records and uploaded images can be lost when the service restarts or deploys. Set the health check path to `/up`.
+
+Add these environment variables in Render (do not upload `.env` or put secrets in Git):
+
+| Variable | Value |
+| --- | --- |
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `APP_KEY` | The existing local app key, entered as a Render secret; do not regenerate it during deploy. |
+| `APP_URL` | The service's public `https://...onrender.com` URL. |
+| `LOG_CHANNEL` | `stderr` |
+| `DB_CONNECTION` | `sqlite` |
+| `DB_DATABASE` | `/data/database.sqlite` |
+| `SESSION_DRIVER` | `database` |
+| `SESSION_SECURE_COOKIE` | `true` |
+| `CACHE_STORE` | `database` |
+| `QUEUE_CONNECTION` | `database` |
+| `FILESYSTEM_DISK` | `local` |
+| `PUBLIC_STORAGE_PATH` | `/data/public` |
+| `RUN_MIGRATIONS` | `true` for normal startup; temporarily use `false` when transferring the existing SQLite database before its first migration. |
+
+Render supplies `PORT`; the container listens on it (default `10000`). `bootstrap/app.php` trusts the platform proxy so Laravel can detect HTTPS correctly.
+
+To keep the existing local database, stop local writes and make a verified backup before transferring it. Do not copy the database into Git or the Docker image. For the first Render deploy, set `RUN_MIGRATIONS=false` so the empty volume is not migrated before the existing data is installed. After the paid service is running, add an SSH public key to your Render account and use the service's SSH host from its **Connect** menu:
+
+```powershell
+Copy-Item .\database\database.sqlite $env:TEMP\ubms-render.sqlite
+scp -s $env:TEMP\ubms-render.sqlite YOUR_SERVICE@ssh.YOUR_REGION.render.com:/data/database.sqlite.import
+```
+
+In the Render service Shell, validate the uploaded file, preserve the initially created empty file, and install the verified copy:
+
+```sh
+php -r '$db = new PDO("sqlite:/data/database.sqlite.import"); if ($db->query("PRAGMA integrity_check")->fetchColumn() !== "ok") { exit(1); } if ($db->query("PRAGMA foreign_key_check")->fetchAll()) { exit(1); } echo "SQLite checks passed\n";'
+cp /data/database.sqlite /data/database.sqlite.empty
+mv /data/database.sqlite.import /data/database.sqlite
+chown www-data:www-data /data/database.sqlite
+chmod 0660 /data/database.sqlite
+php artisan migrate --force
+```
+
+Only continue if the integrity checks pass and the Render database has received no live writes. Keep the local database and a separate verified backup unchanged. Then set `RUN_MIGRATIONS=true` in Render and redeploy; startup will apply only pending migrations. Product images are separate from SQLite; copy any existing files from `storage/app/public` to `/data/public` with the same relative paths. For a fresh empty system instead, leave `RUN_MIGRATIONS=true` and the container creates the schema automatically.
+
 ## Laravel Cloud deployment
 
 Connect the project’s Git repository to Laravel Cloud and attach a MySQL or Postgres database in the same region as the application. Cloud does not support SQLite for production because deployment filesystems are ephemeral. Do not upload `.env`, `vendor`, `node_modules`, the local SQLite database, or generated build output; `.gitignore` excludes these local files.
