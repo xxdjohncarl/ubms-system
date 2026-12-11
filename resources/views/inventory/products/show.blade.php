@@ -30,7 +30,7 @@
     <section class="panel product-detail-panel">
         <div class="product-detail-photo-wrap">
             @if ($product->image_path)
-                <img class="product-detail-photo" src="{{ Storage::disk('public')->url($product->image_path) }}" alt="{{ $product->name }}">
+                <img class="product-detail-photo" src="{{ $product->imageUrl() }}" alt="{{ $product->name }}">
             @else
                 <span class="product-detail-photo-placeholder" aria-label="No product photo">No photo</span>
             @endif

@@ -233,6 +233,80 @@ class InventoryManagementTest extends TestCase
         $this->actingAs($user)->get(route('inventory.products.index'))->assertSee($product->image_path);
     }
 
+    public function test_product_photo_uses_the_configured_private_storage_disk_and_temporary_url(): void
+    {
+        Storage::fake('supabase');
+        config(['filesystems.product_image_disk' => 'supabase']);
+        $user = $this->userWithRole('administrator');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s8sAAAAASUVORK5CYII=');
+
+        $this->actingAs($user)->post(route('inventory.products.store'), [
+            'name' => 'USB-C Charger',
+            'sku' => 'CHG-PRIVATE-PHOTO',
+            'unit_id' => Unit::query()->where('abbreviation', 'pc')->value('id'),
+            'purchase_price' => '250.00',
+            'selling_price' => '450.00',
+            'reorder_level' => '4',
+            'initial_stock' => '0',
+            'tracks_inventory' => '1',
+            'image' => UploadedFile::fake()->createWithContent('charger.png', $png),
+        ])->assertRedirect();
+
+        $product = Product::query()->where('sku', 'CHG-PRIVATE-PHOTO')->firstOrFail();
+        Storage::disk('supabase')->assertExists($product->image_path);
+
+        $this->actingAs($user)
+            ->get(route('inventory.products.index'))
+            ->assertOk()
+            ->assertSee($product->image_path)
+            ->assertSee('expiration=', false);
+
+        $this->actingAs($user)
+            ->delete(route('inventory.products.destroy', $product))
+            ->assertRedirect(route('inventory.products.index'));
+
+        Storage::disk('supabase')->assertMissing($product->image_path);
+    }
+
+    public function test_replacing_a_product_photo_removes_the_old_file_from_the_configured_disk(): void
+    {
+        Storage::fake('supabase');
+        config(['filesystems.product_image_disk' => 'supabase']);
+        $user = $this->userWithRole('administrator');
+        $product = Product::query()->create([
+            'unit_id' => Unit::query()->where('abbreviation', 'pc')->value('id'),
+            'sku' => 'CHG-REPLACE-PHOTO',
+            'name' => 'USB-C Charger',
+            'image_path' => 'products/old-photo.png',
+            'purchase_price' => '250.00',
+            'selling_price' => '450.00',
+            'stock_on_hand' => 0,
+            'reorder_level' => 4,
+            'tracks_inventory' => true,
+            'is_active' => true,
+        ]);
+        Storage::disk('supabase')->put($product->image_path, 'old photo');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s8sAAAAASUVORK5CYII=');
+
+        $this->actingAs($user)->put(route('inventory.products.update', $product), [
+            'name' => $product->name,
+            'sku' => $product->sku,
+            'unit_id' => $product->unit_id,
+            'purchase_price' => '250.00',
+            'selling_price' => '450.00',
+            'reorder_level' => '4',
+            'tracks_inventory' => '1',
+            'is_active' => '1',
+            'image' => UploadedFile::fake()->createWithContent('new-charger.png', $png),
+        ])->assertRedirect();
+
+        $product->refresh();
+
+        $this->assertNotSame('products/old-photo.png', $product->image_path);
+        Storage::disk('supabase')->assertMissing('products/old-photo.png');
+        Storage::disk('supabase')->assertExists($product->image_path);
+    }
+
     public function test_product_can_be_deleted_only_when_stock_and_transaction_history_are_clear(): void
     {
         $user = $this->userWithRole('administrator');

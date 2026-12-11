@@ -11,8 +11,8 @@ RUN npm run build
 FROM php:8.3-apache-bookworm
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libxml2-dev libonig-dev libsqlite3-dev libzip-dev unzip \
-    && docker-php-ext-install curl dom fileinfo mbstring pdo_sqlite xml zip \
+    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libxml2-dev libonig-dev libpq-dev libzip-dev unzip \
+    && docker-php-ext-install curl dom fileinfo mbstring pdo_pgsql xml zip \
     && a2enmod rewrite \
     && rm -rf /var/lib/apt/lists/*
 
@@ -30,9 +30,8 @@ COPY docker/render-entrypoint.sh /usr/local/bin/render-entrypoint.sh
 ENV APP_ENV=production \
     APP_DEBUG=false \
     LOG_CHANNEL=stderr \
-    DB_CONNECTION=sqlite \
-    DB_DATABASE=/data/database.sqlite \
-    PUBLIC_STORAGE_PATH=/data/public
+    DB_CONNECTION=pgsql \
+    PRODUCT_IMAGE_DISK=supabase
 
 RUN sed -ri 's!/var/www/html!/app/public!g' /etc/apache2/sites-available/000-default.conf \
     && sed -ri 's!<Directory /var/www/>!<Directory /app/public>!' /etc/apache2/apache2.conf \

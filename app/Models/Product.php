@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Storage;
 
 #[Fillable([
     'category_id',
@@ -35,6 +36,22 @@ class Product extends Model
             'tracks_inventory' => 'boolean',
             'is_active' => 'boolean',
         ];
+    }
+
+    public function imageUrl(): ?string
+    {
+        if ($this->image_path === null) {
+            return null;
+        }
+
+        $diskName = (string) config('filesystems.product_image_disk', 'public');
+        $disk = Storage::disk($diskName);
+
+        if ($diskName === 'supabase') {
+            return $disk->temporaryUrl($this->image_path, now()->addMinutes(10));
+        }
+
+        return $disk->url($this->image_path);
     }
 
     public function category(): BelongsTo

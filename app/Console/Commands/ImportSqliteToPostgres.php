@@ -39,7 +39,7 @@ class ImportSqliteToPostgres extends Command
         if ($this->option('dry-run')) {
             $this->info('Dry run passed. PostgreSQL schema and migration history match, and all non-migration tables are empty.');
         } else {
-            $this->info('SQLite records were imported and row counts were verified.');
+            $this->info('SQLite records were imported, row counts were verified, and PostgreSQL foreign keys passed validation.');
         }
 
         foreach ($counts as $table => $count) {

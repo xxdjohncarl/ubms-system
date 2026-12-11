@@ -39,38 +39,58 @@ case "${APP_URL:-}" in
         ;;
 esac
 
-if [ "${DB_CONNECTION:-sqlite}" != "sqlite" ]; then
-    echo "This Render image preserves SQLite; set DB_CONNECTION=sqlite." >&2
+if [ "${DB_CONNECTION:-pgsql}" != "pgsql" ]; then
+    echo "Set DB_CONNECTION=pgsql for the Supabase PostgreSQL database." >&2
     exit 1
 fi
 
 if [ -n "${DB_URL:-}" ]; then
-    echo "Remove DB_URL; configure the SQLite file with DB_DATABASE." >&2
+    echo "Leave DB_URL unset and configure the Supabase session pooler with DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, and DB_PASSWORD." >&2
     exit 1
 fi
 
-database_path="${DB_DATABASE:-/data/database.sqlite}"
-case "$database_path" in
-    /data/*) ;;
+if [ -z "${DB_HOST:-}" ] \
+    || [ -z "${DB_PORT:-}" ] \
+    || [ -z "${DB_DATABASE:-}" ] \
+    || [ -z "${DB_USERNAME:-}" ] \
+    || [ -z "${DB_PASSWORD:-}" ]; then
+    echo "Set DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, and DB_PASSWORD for the Supabase session pooler." >&2
+    exit 1
+fi
+
+if [ "${DB_SSLMODE:-}" != "require" ]; then
+    echo "Set DB_SSLMODE=require for the Supabase PostgreSQL connection." >&2
+    exit 1
+fi
+
+if [ "${PRODUCT_IMAGE_DISK:-supabase}" != "supabase" ]; then
+    echo "Set PRODUCT_IMAGE_DISK=supabase; Render's local filesystem is ephemeral." >&2
+    exit 1
+fi
+
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] \
+    || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] \
+    || [ -z "${AWS_DEFAULT_REGION:-}" ] \
+    || [ -z "${AWS_BUCKET:-}" ] \
+    || [ -z "${AWS_ENDPOINT:-}" ]; then
+    echo "Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION, AWS_BUCKET, and AWS_ENDPOINT for Supabase Storage." >&2
+    exit 1
+fi
+
+case "$AWS_ENDPOINT" in
+    https://*) ;;
     *)
-        echo "Set DB_DATABASE to a file under the persistent /data disk." >&2
+        echo "Set AWS_ENDPOINT to the HTTPS S3 endpoint shown in Supabase Storage settings." >&2
         exit 1
         ;;
 esac
 
-public_storage_path="${PUBLIC_STORAGE_PATH:-/data/public}"
-case "$public_storage_path" in
-    /data/*) ;;
-    *)
-        echo "Set PUBLIC_STORAGE_PATH to a directory under the persistent /data disk." >&2
-        exit 1
-        ;;
-esac
+if [ "${AWS_USE_PATH_STYLE_ENDPOINT:-true}" != "true" ]; then
+    echo "Set AWS_USE_PATH_STYLE_ENDPOINT=true for Supabase Storage." >&2
+    exit 1
+fi
 
-database_directory="$(dirname "$database_path")"
 mkdir -p \
-    "$database_directory" \
-    "$public_storage_path" \
     storage/framework/cache/data \
     storage/framework/sessions \
     storage/framework/testing \
@@ -78,20 +98,8 @@ mkdir -p \
     storage/logs \
     bootstrap/cache
 
-if [ ! -f "$database_path" ]; then
-    touch "$database_path"
-fi
-
-chown www-data:www-data "$database_directory" "$database_path" "$public_storage_path"
-chmod 0770 "$database_directory" "$public_storage_path"
-chmod 0660 "$database_path"
-
-if [ -e public/storage ] && [ ! -L public/storage ]; then
-    echo "Refusing to replace public/storage because it is not a symbolic link." >&2
-    exit 1
-fi
-
-ln -sfn "$public_storage_path" public/storage
+chown -R www-data:www-data bootstrap/cache storage
+chmod -R u+rwX,g+rwX bootstrap/cache storage
 
 case "${RUN_MIGRATIONS:-true}" in
     true|1)

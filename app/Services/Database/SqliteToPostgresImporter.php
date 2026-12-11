@@ -108,6 +108,8 @@ class SqliteToPostgresImporter
                 );
             }
 
+            $this->assertTargetForeignKeysAreValid($target);
+
             foreach ($importedCounts as $table => $importedCount) {
                 if ($importedCount !== $sourceCounts[$table] || $this->targetRowCount($target, $table) !== $sourceCounts[$table]) {
                     throw new RuntimeException("Row-count verification failed for table [{$table}]; PostgreSQL changes were rolled back.");
@@ -124,6 +126,22 @@ class SqliteToPostgresImporter
             }
 
             throw $exception;
+        }
+    }
+
+    private function assertTargetForeignKeysAreValid(PDO $target): void
+    {
+        $target->exec('SET CONSTRAINTS ALL IMMEDIATE');
+
+        $unvalidatedConstraints = (int) $target->query(
+            "SELECT COUNT(*) FROM pg_catalog.pg_constraint
+            WHERE contype = 'f'
+                AND connamespace = current_schema()::regnamespace
+                AND NOT convalidated"
+        )->fetchColumn();
+
+        if ($unvalidatedConstraints > 0) {
+            throw new RuntimeException('PostgreSQL contains unvalidated foreign-key constraints; no records were imported.');
         }
     }
 
@@ -282,7 +300,7 @@ class SqliteToPostgresImporter
                     AND ccu.constraint_schema = tc.constraint_schema
                     AND ccu.constraint_name = tc.constraint_name
                     AND ccu.table_schema = tc.table_schema
-                    AND ccu.table_name = tc.table_name
+
                 JOIN information_schema.referential_constraints AS rc
                     ON rc.constraint_catalog = tc.constraint_catalog
                     AND rc.constraint_schema = tc.constraint_schema
@@ -308,7 +326,11 @@ class SqliteToPostgresImporter
         sort($normalizedTargetForeignKeys, SORT_STRING);
 
         if ($sourceForeignKeys !== $normalizedTargetForeignKeys) {
-            throw new RuntimeException('SQLite and PostgreSQL foreign-key constraints differ; no records were imported.');
+            throw new RuntimeException(
+                "Foreign-key constraints differ; no records were imported.\n"
+                ."SQLite only: ".implode(', ', array_diff($sourceForeignKeys, $normalizedTargetForeignKeys))."\n"
+                ."PostgreSQL only: ".implode(', ', array_diff($normalizedTargetForeignKeys, $sourceForeignKeys))
+            );
         }
     }
 

@@ -93,7 +93,7 @@ class ProductController extends Controller
 
         if (! $tracksInventory && $initialStock > 0) {
             if ($imagePath !== null) {
-                Storage::disk('public')->delete($imagePath);
+                $this->deleteProductImage($imagePath);
             }
 
             throw ValidationException::withMessages([
@@ -143,7 +143,7 @@ class ProductController extends Controller
             });
         } catch (Throwable $exception) {
             if ($imagePath !== null) {
-                Storage::disk('public')->delete($imagePath);
+                $this->deleteProductImage($imagePath);
             }
 
             throw $exception;
@@ -208,14 +208,14 @@ class ProductController extends Controller
             });
         } catch (Throwable $exception) {
             if ($imagePath !== null) {
-                Storage::disk('public')->delete($imagePath);
+                $this->deleteProductImage($imagePath);
             }
 
             throw $exception;
         }
 
         if ($imagePath !== null && $product->image_path !== null) {
-            Storage::disk('public')->delete($product->image_path);
+            $this->deleteProductImage($product->image_path);
         }
 
         return back()->with('status', 'Product details updated.');
@@ -248,7 +248,7 @@ class ProductController extends Controller
         });
 
         if ($imagePath !== null) {
-            Storage::disk('public')->delete($imagePath);
+            $this->deleteProductImage($imagePath);
         }
 
         return redirect()
@@ -364,13 +364,23 @@ class ProductController extends Controller
             return null;
         }
 
-        $path = $image->store('products', 'public');
+        $path = $image->store('products', $this->productImageDisk());
 
         if (! is_string($path)) {
             throw new RuntimeException('The product photo could not be stored.');
         }
 
         return $path;
+    }
+
+    private function deleteProductImage(string $path): void
+    {
+        Storage::disk($this->productImageDisk())->delete($path);
+    }
+
+    private function productImageDisk(): string
+    {
+        return (string) config('filesystems.product_image_disk', 'public');
     }
 
     private function hasTransactionHistory(int $productId): bool

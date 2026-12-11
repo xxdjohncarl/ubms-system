@@ -135,7 +135,7 @@ return new class extends Migration
 
         Schema::create('payroll_details', function (Blueprint $table): void {
             $table->id();
-            $table->foreignId('payroll_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('payroll_id')->constrained('payroll')->cascadeOnDelete();
             $table->string('component_type', 40);
             $table->string('description');
             $table->decimal('amount', 14, 2);
@@ -147,7 +147,7 @@ return new class extends Migration
         Schema::create('cash_advances', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('employee_id')->constrained()->restrictOnDelete();
-            $table->foreignId('payroll_id')->nullable()->constrained()->nullOnDelete();
+            $table->foreignId('payroll_id')->nullable()->constrained('payroll')->nullOnDelete();
             $table->decimal('amount', 14, 2);
             $table->decimal('balance', 14, 2);
             $table->text('reason')->nullable();
