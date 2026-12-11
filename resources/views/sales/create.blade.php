@@ -30,6 +30,7 @@
     @else
         <form method="POST" action="{{ route('sales.store') }}" class="pos-layout">
             @csrf
+            <input type="hidden" name="checkout_token" value="{{ old('checkout_token', $checkoutToken) }}">
             <section class="panel pos-panel">
                 <div class="panel-heading">
                     <div><h2>Items</h2><p>Add products to this checkout.</p></div>

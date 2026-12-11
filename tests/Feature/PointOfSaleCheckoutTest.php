@@ -29,6 +29,7 @@ class PointOfSaleCheckoutTest extends TestCase
         $product = $this->productWithStock(5);
 
         $this->actingAs($cashier)->post(route('sales.store'), [
+            'checkout_token' => '6d84e37f-7e7d-4c7a-8f34-123456789abc',
             'payment_method' => 'cash',
             'amount_tendered' => '350.00',
             'items' => [
@@ -75,11 +76,109 @@ class PointOfSaleCheckoutTest extends TestCase
         $cashier = $this->userWithRole('cashier');
         $product = $this->productWithStock(5);
 
-        $this->actingAs($cashier)->get(route('sales.create'))
+        $response = $this->actingAs($cashier)->get(route('sales.create'))
             ->assertOk()
             ->assertSee($product->name)
             ->assertSee('VAT (12% included)')
             ->assertSee('Complete sale');
+
+        $this->assertMatchesRegularExpression(
+            '/name="checkout_token" value="[a-f0-9-]{36}"/',
+            $response->getContent(),
+        );
+    }
+
+    public function test_repeated_checkout_submission_returns_the_original_sale_without_deducting_stock_twice(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $product = $this->productWithStock(5);
+        $checkout = [
+            'checkout_token' => 'e1c4c6f7-74e1-4dc9-a6f1-0abfdedce4e0',
+            'payment_method' => 'cash',
+            'amount_tendered' => '150.00',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => '1'],
+            ],
+        ];
+
+        $this->actingAs($cashier)->post(route('sales.store'), $checkout)
+            ->assertRedirect(route('sales.show', Sale::query()->firstOrFail()))
+            ->assertSessionHas('status', 'Sale completed.');
+        $sale = Sale::query()->firstOrFail();
+
+        $this->actingAs($cashier)->post(route('sales.store'), $checkout)
+            ->assertRedirect(route('sales.show', $sale))
+            ->assertSessionHas('status', 'This checkout was already completed; showing the existing receipt.');
+
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertDatabaseCount('sale_items', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertSame('4.000', $product->fresh()->stock_on_hand);
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'sale')->count());
+    }
+
+    public function test_cashier_cannot_replay_another_cashiers_checkout_token(): void
+    {
+        $firstCashier = $this->userWithRole('cashier');
+        $secondCashier = $this->userWithRole('cashier');
+        $product = $this->productWithStock(5);
+        $checkout = [
+            'checkout_token' => '0f987442-51f8-4f69-91aa-9a7d520b9403',
+            'payment_method' => 'cash',
+            'amount_tendered' => '150.00',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => '1'],
+            ],
+        ];
+
+        $this->actingAs($firstCashier)->post(route('sales.store'), $checkout)
+            ->assertRedirect(route('sales.show', Sale::query()->firstOrFail()));
+
+        $this->actingAs($secondCashier)->from(route('sales.create'))
+            ->post(route('sales.store'), $checkout)
+            ->assertRedirect(route('sales.create'))
+            ->assertSessionHasErrors('checkout_token');
+
+        $this->assertDatabaseCount('sales', 1);
+        $this->assertSame('4.000', $product->fresh()->stock_on_hand);
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'sale')->count());
+    }
+
+    public function test_checkout_requires_a_valid_idempotency_token(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $product = $this->productWithStock(5);
+
+        $this->actingAs($cashier)->from(route('sales.create'))->post(route('sales.store'), [
+            'payment_method' => 'cash',
+            'amount_tendered' => '150.00',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => '1'],
+            ],
+        ])->assertRedirect(route('sales.create'))
+            ->assertSessionHasErrors('checkout_token');
+
+        $this->assertDatabaseCount('sales', 0);
+        $this->assertSame('5.000', $product->fresh()->stock_on_hand);
+    }
+
+    public function test_checkout_rejects_a_malformed_idempotency_token(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $product = $this->productWithStock(5);
+
+        $this->actingAs($cashier)->from(route('sales.create'))->post(route('sales.store'), [
+            'checkout_token' => 'not-a-uuid',
+            'payment_method' => 'cash',
+            'amount_tendered' => '150.00',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => '1'],
+            ],
+        ])->assertRedirect(route('sales.create'))
+            ->assertSessionHasErrors('checkout_token');
+
+        $this->assertDatabaseCount('sales', 0);
+        $this->assertSame('5.000', $product->fresh()->stock_on_hand);
     }
 
     public function test_checkout_failure_does_not_partially_save_sale_or_reduce_stock(): void
@@ -89,6 +188,7 @@ class PointOfSaleCheckoutTest extends TestCase
         $shortProduct = $this->productWithStock(0.5, 'POS-002');
 
         $this->actingAs($cashier)->from(route('sales.create'))->post(route('sales.store'), [
+            'checkout_token' => '7087e9ef-44e1-484a-8c68-4f83037f5d01',
             'payment_method' => 'cash',
             'amount_tendered' => '300.00',
             'items' => [
@@ -112,6 +212,7 @@ class PointOfSaleCheckoutTest extends TestCase
         $product = $this->productWithStock(5);
 
         $this->actingAs($cashier)->from(route('sales.create'))->post(route('sales.store'), [
+            'checkout_token' => '59ec653e-8eb9-41b8-8ea4-6f51f68a0204',
             'payment_method' => 'card',
             'reference_number' => 'AUTH-123',
             'amount_tendered' => '151.00',

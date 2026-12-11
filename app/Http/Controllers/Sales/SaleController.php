@@ -58,6 +58,7 @@ class SaleController extends Controller
     {
         return view('sales.create', [
             'vatRatePercent' => VatCalculator::RATE_PERCENT,
+            'checkoutToken' => (string) Str::uuid(),
             'products' => Product::query()
                 ->where('is_active', true)
                 ->orderBy('name')
@@ -69,6 +70,7 @@ class SaleController extends Controller
     public function store(Request $request, VatCalculator $vatCalculator): RedirectResponse
     {
         $validated = $request->validate([
+            'checkout_token' => ['required', 'uuid'],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'payment_method' => ['required', Rule::in(['cash', 'card', 'bank_transfer', 'mobile_wallet'])],
             'amount_tendered' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
@@ -84,13 +86,26 @@ class SaleController extends Controller
             'items.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,3'],
         ]);
 
-        $sale = DB::transaction(function () use ($validated, $request, $vatCalculator): Sale {
+        $cashierId = (int) $request->user()->id;
+        $sale = DB::transaction(function () use ($validated, $request, $vatCalculator, $cashierId): Sale {
+            $existingSale = $this->findExistingCheckout($validated['checkout_token'], $cashierId);
+
+            if ($existingSale !== null) {
+                return $existingSale;
+            }
+
             $products = Product::query()
                 ->whereKey(collect($validated['items'])->pluck('product_id'))
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
+
+            $existingSale = $this->findExistingCheckout($validated['checkout_token'], $cashierId);
+
+            if ($existingSale !== null) {
+                return $existingSale;
+            }
 
             if ($products->count() !== count($validated['items'])) {
                 throw ValidationException::withMessages([
@@ -152,20 +167,28 @@ class SaleController extends Controller
                 ]);
             }
 
-            $sale = Sale::query()->create([
-                'sale_number' => 'PENDING-'.Str::ulid(),
-                'customer_id' => $validated['customer_id'] ?? null,
-                'cashier_id' => $request->user()->id,
-                'status' => 'completed',
-                'subtotal' => $subtotalCents / 100,
-                'discount_amount' => 0,
-                'tax_amount' => $taxCents / 100,
-                'total' => $grossTotalCents / 100,
-                'tendered_amount' => $tenderedCents / 100,
-                'change_amount' => ($isCashPayment ? $tenderedCents - $grossTotalCents : 0) / 100,
-                'payment_status' => 'paid',
-                'completed_at' => now(),
-            ]);
+            $sale = Sale::query()->firstOrCreate(
+                ['checkout_token' => $validated['checkout_token']],
+                [
+                    'sale_number' => 'PENDING-'.Str::ulid(),
+                    'customer_id' => $validated['customer_id'] ?? null,
+                    'cashier_id' => $cashierId,
+                    'status' => 'completed',
+                    'subtotal' => $subtotalCents / 100,
+                    'discount_amount' => 0,
+                    'tax_amount' => $taxCents / 100,
+                    'total' => $grossTotalCents / 100,
+                    'tendered_amount' => $tenderedCents / 100,
+                    'change_amount' => ($isCashPayment ? $tenderedCents - $grossTotalCents : 0) / 100,
+                    'payment_status' => 'paid',
+                    'completed_at' => now(),
+                ],
+            );
+
+            if (! $sale->wasRecentlyCreated) {
+                return $this->ensureCheckoutBelongsToCashier($sale, $cashierId);
+            }
+
             $sale->sale_number = 'POS-'.now()->format('Ymd').'-'.str_pad((string) $sale->id, 8, '0', STR_PAD_LEFT);
             $sale->save();
 
@@ -234,7 +257,32 @@ class SaleController extends Controller
 
         return redirect()
             ->route('sales.show', $sale)
-            ->with('status', 'Sale completed.');
+            ->with(
+                'status',
+                $sale->wasRecentlyCreated
+                    ? 'Sale completed.'
+                    : 'This checkout was already completed; showing the existing receipt.',
+            );
+    }
+
+    private function findExistingCheckout(string $checkoutToken, int $cashierId): ?Sale
+    {
+        $sale = Sale::query()->where('checkout_token', $checkoutToken)->first();
+
+        return $sale === null
+            ? null
+            : $this->ensureCheckoutBelongsToCashier($sale, $cashierId);
+    }
+
+    private function ensureCheckoutBelongsToCashier(Sale $sale, int $cashierId): Sale
+    {
+        if ((int) $sale->cashier_id !== $cashierId) {
+            throw ValidationException::withMessages([
+                'checkout_token' => 'This checkout token has already been used. Start a new checkout.',
+            ]);
+        }
+
+        return $sale;
     }
 
     public function show(Sale $sale): View

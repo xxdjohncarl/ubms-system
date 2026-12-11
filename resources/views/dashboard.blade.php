@@ -37,7 +37,7 @@
         </article>
         <article class="stat-card stat-purple">
             <span class="stat-icon">♙</span>
-            <div><p>Active employees</p><strong>{{ number_format($activeEmployees) }}</strong><small>{{ number_format($customerCount) }} registered customers</small></div>
+            <div><p>Active employees</p><strong>{{ number_format($activeEmployees) }}</strong><small>On the active employee roster</small></div>
             <span class="stat-spark" aria-hidden="true">⌁</span>
         </article>
     </section>
@@ -73,13 +73,30 @@
                     <a class="panel-link" href="{{ route('reports.sales') }}">Sales report <span aria-hidden="true">→</span></a>
                 @endif
             </div>
-            @if ($salesForecast !== null)
-                <div class="chart-summary"><strong>₱{{ number_format($salesForecast, 2) }}</strong><span>Projected sales next {{ $salesForecastDays }} days</span></div>
-                <p class="panel-footnote">Based on completed sales over the last 28 full days ({{ $salesHistoryDays }} active sales days). This is an estimate, not a guarantee.</p>
+            @if ($salesForecastCents !== null)
+                <div class="chart-summary"><strong>₱{{ number_format($salesForecastCents / 100, 2) }}</strong><span>Estimated sales next {{ $salesForecastDays }} days</span></div>
+                <p class="panel-footnote">Method: {{ $salesForecastMethod }} using the last 28 full days ({{ $salesHistoryDays }} active sales days). This is a planning estimate, not a guarantee.</p>
+                @if ($salesForecastBacktestAvailable)
+                    <details class="panel-footnote">
+                        <summary>Chronological 7-day backtest ({{ $salesForecastBacktestWindows }} windows)</summary>
+                        <ul>
+                            @foreach ($salesForecastComparisons as $comparison)
+                                <li>
+                                    {{ $comparison['method'] }} — MAE ₱{{ number_format($comparison['mae'], 2) }},
+                                    RMSE ₱{{ number_format($comparison['rmse'], 2) }},
+                                    MAPE {{ $comparison['mape'] === null ? 'not available' : number_format($comparison['mape'], 2). '%' }}
+                                </li>
+                            @endforeach
+                        </ul>
+                        <p>The displayed method has the lowest mean absolute error in these past holdout windows. This historical comparison does not guarantee future accuracy.</p>
+                    </details>
+                @else
+                    <p class="panel-footnote">Forecast accuracy is not yet evaluated: fewer than four valid chronological holdout windows are available.</p>
+                @endif
             @else
                 <div class="empty-state compact">
                     <strong>Sales forecast unavailable</strong>
-                    <p>A projection will appear after a completed sale is recorded in the last 28 full days.</p>
+                    <p>At least {{ $minimumActiveSalesDays }} distinct completed-sale days are required in the last 28 full days. {{ $salesHistoryDays }} active sales {{ $salesHistoryDays === 1 ? 'day is' : 'days are' }} currently recorded.</p>
                 </div>
             @endif
 
@@ -97,11 +114,16 @@
                 </div>
             @empty
                 <div class="empty-state compact">
-                    <strong>No near-term stockouts predicted</strong>
-                    <p>No tracked item is projected to run out in the next {{ $stockoutForecastDays }} days based on recent sales and service usage.</p>
+                    @if ($hasSufficientStockoutHistory)
+                        <strong>No near-term stockouts predicted</strong>
+                        <p>No tracked item with sufficient usage history is projected to run out in the next {{ $stockoutForecastDays }} days. Items with fewer than {{ $minimumStockoutUsageDays }} usage days are not assessed.</p>
+                    @else
+                        <strong>Insufficient usage history</strong>
+                        <p>At least {{ $minimumStockoutUsageDays }} distinct usage days per tracked item are required before estimating stock depletion. No tracked item currently meets that threshold.</p>
+                    @endif
                 </div>
             @endforelse
-            <p class="panel-footnote">Stock estimates use the last 28 full days of recorded product sales and service-part usage.</p>
+            <p class="panel-footnote">Stock estimates use the last 28 full days of recorded product sales and service-part usage. Items below the usage-history threshold are not classified as no-risk.</p>
         </article>
 
         <article class="panel stock-panel">

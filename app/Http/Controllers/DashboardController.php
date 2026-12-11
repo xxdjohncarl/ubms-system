@@ -9,18 +9,19 @@ use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\ServiceJob;
+use App\Services\Analytics\SalesForecastService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    private const SALES_HISTORY_DAYS = 28;
-
-    private const SALES_FORECAST_DAYS = 7;
+    private const SALES_HISTORY_DAYS = SalesForecastService::HISTORY_DAYS;
 
     private const STOCKOUT_FORECAST_DAYS = 30;
 
-    public function __invoke(): View
+    private const MIN_STOCKOUT_USAGE_DAYS = 3;
+
+    public function __invoke(SalesForecastService $salesForecaster): View
     {
         $now = now();
         $today = $now->toDateString();
@@ -28,14 +29,24 @@ class DashboardController extends Controller
         $weekEnd = $now->copy()->endOfDay();
         $historyStart = $now->copy()->subDays(self::SALES_HISTORY_DAYS)->startOfDay();
         $historyEnd = $now->copy()->subDay()->endOfDay();
+        $backtestStart = $historyEnd->copy()->startOfDay()->subDays(SalesForecastService::BACKTEST_DAYS - 1);
 
         $salesByDate = Sale::query()
             ->where('status', 'completed')
-            ->whereBetween('completed_at', [$historyStart, $weekEnd])
+            ->whereBetween('completed_at', [$backtestStart, $weekEnd])
             ->selectRaw('DATE(completed_at) as sales_date, SUM(total) as total')
             ->groupBy('sales_date')
             ->get()
             ->keyBy('sales_date');
+
+        $dailySalesCents = collect(range(0, SalesForecastService::BACKTEST_DAYS - 1))
+            ->map(function (int $offset) use ($backtestStart, $salesByDate): int {
+                $date = $backtestStart->copy()->addDays($offset)->toDateString();
+
+                return (int) round((float) ($salesByDate->get($date)?->total ?? 0) * 100);
+            })
+            ->all();
+        $salesForecast = $salesForecaster->forecast($dailySalesCents);
 
         $weeklySales = collect(range(0, 6))->map(function (int $offset) use ($weekStart, $salesByDate): array {
             $date = $weekStart->copy()->addDays($offset);
@@ -52,23 +63,19 @@ class DashboardController extends Controller
             fn ($sale, string $date): bool => $date >= $historyStart->toDateString()
                 && $date <= $historyEnd->toDateString(),
         );
-        $historicalSalesTotal = (float) $salesHistoryByDate->sum('total');
-        $salesForecast = $historicalSalesTotal > 0
-            ? round($historicalSalesTotal / self::SALES_HISTORY_DAYS * self::SALES_FORECAST_DAYS, 2)
-            : null;
-
         $usageByProduct = InventoryMovement::query()
             ->whereIn('movement_type', ['sale', 'service_part'])
             ->where('quantity', '<', 0)
             ->whereBetween('created_at', [$historyStart, $historyEnd])
             ->select('product_id')
-            ->selectRaw('SUM(ABS(quantity)) as units_used')
+            ->selectRaw('SUM(ABS(quantity)) as units_used, COUNT(DISTINCT DATE(created_at)) as usage_days')
             ->groupBy('product_id');
 
         $stockoutForecast = Product::query()
             ->joinSub($usageByProduct, 'recent_usage', fn ($join) => $join->on('products.id', '=', 'recent_usage.product_id'))
             ->where('is_active', true)
             ->where('tracks_inventory', true)
+            ->where('recent_usage.usage_days', '>=', self::MIN_STOCKOUT_USAGE_DAYS)
             ->whereRaw('recent_usage.units_used * ? >= products.stock_on_hand * ?', [
                 self::STOCKOUT_FORECAST_DAYS,
                 self::SALES_HISTORY_DAYS,
@@ -88,6 +95,13 @@ class DashboardController extends Controller
             ->sortBy('days_until_stockout')
             ->take(5)
             ->values();
+
+        $hasSufficientStockoutHistory = Product::query()
+            ->joinSub($usageByProduct, 'recent_usage', fn ($join) => $join->on('products.id', '=', 'recent_usage.product_id'))
+            ->where('is_active', true)
+            ->where('tracks_inventory', true)
+            ->where('recent_usage.usage_days', '>=', self::MIN_STOCKOUT_USAGE_DAYS)
+            ->exists();
 
         $stats = DB::query()
             ->selectSub(
@@ -141,10 +155,17 @@ class DashboardController extends Controller
                 ->get(),
             'weeklySales' => $weeklySales,
             'maxDailySales' => $maxDailySales,
-            'salesForecast' => $salesForecast,
+            'salesForecastCents' => $salesForecast['forecast_cents'],
+            'salesForecastMethod' => $salesForecast['method'],
+            'salesForecastBacktestAvailable' => $salesForecast['backtest_available'],
+            'salesForecastBacktestWindows' => $salesForecast['backtest_windows'],
+            'salesForecastComparisons' => $salesForecast['comparisons'],
             'salesHistoryDays' => $salesHistoryByDate->count(),
-            'salesForecastDays' => self::SALES_FORECAST_DAYS,
+            'minimumActiveSalesDays' => SalesForecastService::MIN_ACTIVE_SALES_DAYS,
+            'salesForecastDays' => SalesForecastService::FORECAST_DAYS,
             'stockoutForecast' => $stockoutForecast,
+            'hasSufficientStockoutHistory' => $hasSufficientStockoutHistory,
+            'minimumStockoutUsageDays' => self::MIN_STOCKOUT_USAGE_DAYS,
             'stockoutForecastDays' => self::STOCKOUT_FORECAST_DAYS,
         ]);
     }

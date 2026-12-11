@@ -54,11 +54,12 @@ class DashboardForecastTest extends TestCase
         $this->actingAs($administrator)->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Predictive statistics')
-            ->assertSee('₱150.00')
-            ->assertSee('3 active sales days')
+            ->assertSee('Sales forecast unavailable')
+            ->assertSee('3 active sales days are currently recorded.')
+            ->assertSee('Insufficient usage history')
             ->assertSee('Projected stockouts')
-            ->assertSee($product->sku)
-            ->assertSee('~20');
+            ->assertDontSee($product->sku)
+            ->assertDontSee('No near-term stockouts predicted');
     }
 
     public function test_dashboard_explains_when_sales_forecast_has_no_history(): void
@@ -66,7 +67,84 @@ class DashboardForecastTest extends TestCase
         $this->actingAs($this->userWithDashboardPermission())->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Sales forecast unavailable')
+            ->assertSee('0 active sales days are currently recorded.')
+            ->assertSee('Insufficient usage history')
             ->assertDontSee('Projected sales next 7 days');
+    }
+
+    public function test_dashboard_does_not_forecast_from_one_active_sales_day(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(12));
+        $administrator = $this->userWithDashboardPermission();
+        $this->createSale($administrator, 'ONE-ACTIVE-DAY', 1000, now()->subDay()->setTime(12, 0));
+
+        $this->actingAs($administrator)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Sales forecast unavailable')
+            ->assertSee('1 active sales day is currently recorded.')
+            ->assertDontSee('Estimated sales next 7 days');
+    }
+
+    public function test_dashboard_requires_seven_active_days_and_uses_the_best_validated_forecast_method(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(12));
+        $administrator = $this->userWithDashboardPermission();
+
+        for ($dayOffset = 0; $dayOffset < 84; $dayOffset++) {
+            $date = now()->subDays(84 - $dayOffset)->setTime(12, 0);
+            $weeklySales = (intdiv($dayOffset, 7) + 1) * 10;
+
+            $this->createSale($administrator, 'BACKTEST-'.str_pad((string) $dayOffset, 3, '0', STR_PAD_LEFT), $weeklySales, $date);
+        }
+
+        $this->actingAs($administrator)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('₱840.00')
+            ->assertSee('28 active sales days')
+            ->assertSee('Method: Previous-week baseline')
+            ->assertSee('Chronological 7-day backtest (8 windows)')
+            ->assertSee('Previous-week baseline — MAE')
+            ->assertSee('MAPE');
+    }
+
+    public function test_dashboard_does_not_predict_stockouts_without_three_distinct_usage_days(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(12));
+        $administrator = $this->userWithDashboardPermission();
+        $product = $this->createTrackedProduct('INSUFFICIENT-HISTORY');
+        $this->createMovement($product, 'sale', -2, now()->subDays(14));
+        $this->createMovement($product, 'service_part', -2, now()->subDays(7));
+
+        $this->actingAs($administrator)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Insufficient usage history')
+            ->assertSee('At least 3 distinct usage days per tracked item')
+            ->assertDontSee($product->sku)
+            ->assertDontSee('No near-term stockouts predicted');
+    }
+
+    public function test_dashboard_reports_no_predicted_stockouts_when_history_is_sufficient_and_stock_is_high(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(12));
+        $administrator = $this->userWithDashboardPermission();
+        $product = $this->createTrackedProduct('SUFFICIENT-HISTORY');
+        $this->createMovement($product, 'sale', -1, now()->subDays(14));
+        $this->createMovement($product, 'sale', -1, now()->subDays(7));
+        $this->createMovement($product, 'service_part', -1, now()->subDay());
+
+        $this->actingAs($administrator)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('No near-term stockouts predicted')
+            ->assertSee('Items with fewer than 3 usage days are not assessed.')
+            ->assertDontSee('Insufficient usage history');
+    }
+
+    public function test_dashboard_labels_active_employee_supporting_text_correctly(): void
+    {
+        $this->actingAs($this->userWithDashboardPermission())->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('On the active employee roster')
+            ->assertDontSee('registered customers');
     }
 
     public function test_dashboard_query_count_stays_constant_as_inventory_grows(): void
@@ -144,5 +222,20 @@ class DashboardForecastTest extends TestCase
         ]);
         $movement->created_at = $createdAt;
         $movement->save();
+    }
+
+    private function createTrackedProduct(string $sku): Product
+    {
+        return Product::query()->create([
+            'unit_id' => Unit::query()->where('abbreviation', 'pc')->value('id'),
+            'sku' => $sku,
+            'name' => 'Forecast stock item '.$sku,
+            'purchase_price' => 50,
+            'selling_price' => 100,
+            'stock_on_hand' => 1000,
+            'reorder_level' => 2,
+            'tracks_inventory' => true,
+            'is_active' => true,
+        ]);
     }
 }

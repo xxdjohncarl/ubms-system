@@ -22,6 +22,12 @@ class SystemSettingsTest extends TestCase
         $this->seed();
     }
 
+    protected function tearDown(): void
+    {
+        Cache::store('file')->forget('system-settings.company-profile');
+        parent::tearDown();
+    }
+
     public function test_administrator_can_view_system_settings(): void
     {
         $administrator = $this->userWithRole('administrator');
@@ -35,6 +41,7 @@ class SystemSettingsTest extends TestCase
     public function test_administrator_can_update_company_profile_and_audit_the_change(): void
     {
         $administrator = $this->userWithRole('administrator');
+        $this->assertSame('High-End Retail', SystemSetting::companyProfile()['company_name']);
         $profile = [
             'company_name' => 'Rivera Repair and Retail',
             'contact_email' => 'contact@example.test',

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'sale_number',
+    'checkout_token',
     'customer_id',
     'cashier_id',
     'status',
