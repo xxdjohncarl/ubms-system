@@ -57,8 +57,8 @@ class User extends Authenticatable
 
     public function hasPermission(string $permission): bool
     {
-        return $this->roles()
-            ->whereHas('permissions', fn ($query) => $query->where('name', $permission))
-            ->exists();
+        return $this->loadMissing('roles.permissions')
+            ->roles
+            ->contains(fn (Role $role): bool => $role->permissions->contains('name', $permission));
     }
 }

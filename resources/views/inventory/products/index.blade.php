@@ -77,7 +77,7 @@
                             <td>{{ $product->sku }}<small>{{ $product->barcode ?: 'No barcode' }}</small></td>
                             <td>
                                 @if ($product->image_path)
-                                    <img class="product-photo" src="{{ $product->imageUrl() }}" alt="{{ $product->name }}">
+                                    <img class="product-photo" src="{{ $product->imageUrl() }}" alt="{{ $product->name }}" loading="lazy" decoding="async">
                                 @else
                                     <span class="product-photo-placeholder" aria-label="No product photo">—</span>
                                 @endif

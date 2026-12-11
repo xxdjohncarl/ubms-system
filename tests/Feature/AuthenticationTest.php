@@ -7,6 +7,7 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class AuthenticationTest extends TestCase
@@ -70,6 +71,21 @@ class AuthenticationTest extends TestCase
         $this->assertTrue($permissionNames->contains('sales.create'));
         $this->assertFalse($permissionNames->contains('payroll.view'));
         $this->assertFalse($permissionNames->contains('payroll.manage'));
+    }
+
+    public function test_repeated_permission_checks_load_role_permissions_once(): void
+    {
+        $user = $this->userWithDashboardPermission();
+        $user->unsetRelation('roles');
+        DB::connection()->enableQueryLog();
+        DB::connection()->flushQueryLog();
+
+        $this->assertTrue($user->hasPermission('dashboard.view'));
+        $this->assertFalse($user->hasPermission('inventory.view'));
+        $this->assertFalse($user->hasPermission('reports.view'));
+        $this->assertFalse($user->hasPermission('permission.not-configured'));
+
+        $this->assertCount(2, DB::connection()->getQueryLog());
     }
 
     private function userWithDashboardPermission(): User

@@ -7,6 +7,7 @@ use App\Models\ActivityLog;
 use App\Models\SystemSetting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -55,6 +56,8 @@ class SystemSettingsController extends Controller
                 'user_agent' => $request->userAgent(),
             ]);
         });
+
+        Cache::store('file')->forget('system-settings.company-profile');
 
         return redirect()
             ->route('admin.settings.index')

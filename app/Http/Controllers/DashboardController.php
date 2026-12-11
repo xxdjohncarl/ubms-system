@@ -9,6 +9,7 @@ use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\ServiceJob;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
@@ -30,7 +31,7 @@ class DashboardController extends Controller
 
         $salesByDate = Sale::query()
             ->where('status', 'completed')
-            ->whereBetween('completed_at', [$weekStart, $weekEnd])
+            ->whereBetween('completed_at', [$historyStart, $weekEnd])
             ->selectRaw('DATE(completed_at) as sales_date, SUM(total) as total')
             ->groupBy('sales_date')
             ->get()
@@ -47,12 +48,10 @@ class DashboardController extends Controller
             ];
         });
 
-        $salesHistoryByDate = Sale::query()
-            ->where('status', 'completed')
-            ->whereBetween('completed_at', [$historyStart, $historyEnd])
-            ->selectRaw('DATE(completed_at) as sales_date, SUM(total) as total')
-            ->groupBy('sales_date')
-            ->get();
+        $salesHistoryByDate = $salesByDate->filter(
+            fn ($sale, string $date): bool => $date >= $historyStart->toDateString()
+                && $date <= $historyEnd->toDateString(),
+        );
         $historicalSalesTotal = (float) $salesHistoryByDate->sum('total');
         $salesForecast = $historicalSalesTotal > 0
             ? round($historicalSalesTotal / self::SALES_HISTORY_DAYS * self::SALES_FORECAST_DAYS, 2)
@@ -62,18 +61,21 @@ class DashboardController extends Controller
             ->whereIn('movement_type', ['sale', 'service_part'])
             ->where('quantity', '<', 0)
             ->whereBetween('created_at', [$historyStart, $historyEnd])
-            ->selectRaw('product_id, SUM(ABS(quantity)) as units_used')
-            ->groupBy('product_id')
-            ->get()
-            ->keyBy('product_id');
+            ->select('product_id')
+            ->selectRaw('SUM(ABS(quantity)) as units_used')
+            ->groupBy('product_id');
 
         $stockoutForecast = Product::query()
-            ->whereIn('id', $usageByProduct->keys())
+            ->joinSub($usageByProduct, 'recent_usage', fn ($join) => $join->on('products.id', '=', 'recent_usage.product_id'))
             ->where('is_active', true)
             ->where('tracks_inventory', true)
-            ->get(['id', 'name', 'sku', 'stock_on_hand'])
-            ->map(function (Product $product) use ($usageByProduct): array {
-                $unitsUsed = (float) $usageByProduct->get($product->id)->units_used;
+            ->whereRaw('recent_usage.units_used * ? >= products.stock_on_hand * ?', [
+                self::STOCKOUT_FORECAST_DAYS,
+                self::SALES_HISTORY_DAYS,
+            ])
+            ->get(['products.id', 'products.name', 'products.sku', 'products.stock_on_hand', 'recent_usage.units_used'])
+            ->map(function (Product $product): array {
+                $unitsUsed = (float) $product->units_used;
                 $daysUntilStockout = (int) ceil((float) $product->stock_on_hand * self::SALES_HISTORY_DAYS / $unitsUsed);
 
                 return [
@@ -83,19 +85,38 @@ class DashboardController extends Controller
                     'days_until_stockout' => $daysUntilStockout,
                 ];
             })
-            ->filter(fn (array $product): bool => $product['days_until_stockout'] <= self::STOCKOUT_FORECAST_DAYS)
             ->sortBy('days_until_stockout')
             ->take(5)
             ->values();
 
+        $stats = DB::query()
+            ->selectSub(
+                Product::query()->where('is_active', true)->selectRaw('COUNT(*)'),
+                'total_products',
+            )
+            ->selectSub(
+                Product::query()
+                    ->where('is_active', true)
+                    ->where('tracks_inventory', true)
+                    ->whereColumn('stock_on_hand', '<=', 'reorder_level')
+                    ->selectRaw('COUNT(*)'),
+                'low_stock_count',
+            )
+            ->selectSub(Employee::query()->where('status', 'active')->selectRaw('COUNT(*)'), 'active_employees')
+            ->selectSub(Customer::query()->selectRaw('COUNT(*)'), 'customer_count')
+            ->selectSub(
+                ServiceJob::query()
+                    ->whereNotIn('status', ['completed', 'released', 'cancelled'])
+                    ->selectRaw('COUNT(*)'),
+                'open_jobs',
+            )
+            ->first();
+
         $maxDailySales = max(1, (float) $weeklySales->max('total'));
 
         return view('dashboard', [
-            'todaySales' => Sale::query()
-                ->where('status', 'completed')
-                ->whereDate('completed_at', $today)
-                ->sum('total'),
-            'totalProducts' => Product::query()->where('is_active', true)->count(),
+            'todaySales' => (float) ($salesByDate->get($today)?->total ?? 0),
+            'totalProducts' => (int) $stats->total_products,
             'lowStockProducts' => Product::query()
                 ->where('is_active', true)
                 ->where('tracks_inventory', true)
@@ -103,16 +124,10 @@ class DashboardController extends Controller
                 ->orderBy('stock_on_hand')
                 ->limit(5)
                 ->get(),
-            'lowStockCount' => Product::query()
-                ->where('is_active', true)
-                ->where('tracks_inventory', true)
-                ->whereColumn('stock_on_hand', '<=', 'reorder_level')
-                ->count(),
-            'activeEmployees' => Employee::query()->where('status', 'active')->count(),
-            'customerCount' => Customer::query()->count(),
-            'openJobs' => ServiceJob::query()
-                ->whereNotIn('status', ['completed', 'released', 'cancelled'])
-                ->count(),
+            'lowStockCount' => (int) $stats->low_stock_count,
+            'activeEmployees' => (int) $stats->active_employees,
+            'customerCount' => (int) $stats->customer_count,
+            'openJobs' => (int) $stats->open_jobs,
             'recentJobs' => ServiceJob::query()
                 ->with('customer')
                 ->whereNotIn('status', ['released', 'cancelled'])

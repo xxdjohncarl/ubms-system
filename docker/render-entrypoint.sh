@@ -90,20 +90,17 @@ if [ "${AWS_USE_PATH_STYLE_ENDPOINT:-true}" != "true" ]; then
     exit 1
 fi
 
-mkdir -p \
+install -d -o www-data -g www-data \
+    bootstrap/cache \
     storage/framework/cache/data \
     storage/framework/sessions \
     storage/framework/testing \
     storage/framework/views \
-    storage/logs \
-    bootstrap/cache
-
-chown -R www-data:www-data bootstrap/cache storage
-chmod -R u+rwX,g+rwX bootstrap/cache storage
+    storage/logs
 
 case "${RUN_MIGRATIONS:-true}" in
     true|1)
-        php artisan migrate --force
+        su -s /bin/sh -c 'php artisan migrate --force' www-data
         ;;
     false|0)
         echo "Skipping migrations because RUN_MIGRATIONS is disabled."
@@ -113,6 +110,8 @@ case "${RUN_MIGRATIONS:-true}" in
         exit 1
         ;;
 esac
+
+su -s /bin/sh -c 'php artisan config:cache && php artisan route:cache && php artisan view:cache' www-data
 
 port="${PORT:-10000}"
 case "$port" in

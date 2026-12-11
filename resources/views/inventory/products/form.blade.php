@@ -73,7 +73,7 @@
                     </label>
                 </div>
                 @if ($product?->image_path)
-                    <img class="product-form-photo" src="{{ $product->imageUrl() }}" alt="{{ $product->name }}">
+                    <img class="product-form-photo" src="{{ $product->imageUrl() }}" alt="{{ $product->name }}" decoding="async">
                 @endif
                 <div class="product-notes-grid">
                     <label>Specs<textarea name="specifications" rows="4" maxlength="5000" placeholder="Product specifications, size, model, or key features">{{ old('specifications', $product?->specifications) }}</textarea></label>

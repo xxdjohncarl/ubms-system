@@ -11,9 +11,10 @@ RUN npm run build
 FROM php:8.3-apache-bookworm
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libxml2-dev libonig-dev libpq-dev libzip-dev unzip \
-    && docker-php-ext-install curl dom fileinfo mbstring pdo_pgsql xml zip \
-    && a2enmod rewrite \
+    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libjpeg62-turbo-dev libonig-dev libpng-dev libpq-dev libwebp-dev libxml2-dev libzip-dev unzip \
+    && docker-php-ext-configure gd --with-jpeg --with-webp \
+    && docker-php-ext-install curl dom exif fileinfo gd mbstring opcache pdo_pgsql xml zip \
+    && a2enmod deflate expires headers rewrite \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
@@ -40,6 +41,17 @@ RUN sed -ri 's!/var/www/html!/app/public!g' /etc/apache2/sites-available/000-def
     && mkdir -p bootstrap/cache storage/framework/cache/data storage/framework/sessions storage/framework/testing storage/framework/views storage/logs storage/app/private storage/app/public \
     && composer dump-autoload --no-dev --optimize --no-scripts \
     && php artisan package:discover --ansi \
+    && php artisan route:cache \
+    && php artisan view:cache \
+    && printf '%s\n' \
+        'opcache.enable=1' \
+        'opcache.enable_cli=0' \
+        'opcache.memory_consumption=64' \
+        'opcache.interned_strings_buffer=16' \
+        'opcache.max_accelerated_files=10000' \
+        'opcache.validate_timestamps=0' \
+        'opcache.save_comments=1' \
+        > /usr/local/etc/php/conf.d/opcache-performance.ini \
     && chown -R www-data:www-data bootstrap/cache storage \
     && chmod +x /usr/local/bin/render-entrypoint.sh
 

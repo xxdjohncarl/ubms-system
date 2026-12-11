@@ -37,6 +37,9 @@ class SalesReportController extends Controller
             ->groupByRaw('DATE(completed_at)')
             ->orderBy('sale_date')
             ->get();
+        $salesSummary = (clone $sales)
+            ->selectRaw('COUNT(*) as sale_count, COALESCE(SUM(total), 0) as sales_total, COALESCE(AVG(total), 0) as average_sale')
+            ->first();
 
         $paymentBreakdown = Payment::query()
             ->join('sales', 'sales.id', '=', 'payments.sale_id')
@@ -67,9 +70,9 @@ class SalesReportController extends Controller
         return view('reports.sales.index', [
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
-            'saleCount' => (clone $sales)->count(),
-            'salesTotal' => (clone $sales)->sum('total'),
-            'averageSale' => (clone $sales)->avg('total') ?? 0,
+            'saleCount' => (int) $salesSummary->sale_count,
+            'salesTotal' => (float) $salesSummary->sales_total,
+            'averageSale' => (float) $salesSummary->average_sale,
             'dailySales' => $dailySales,
             'paymentBreakdown' => $paymentBreakdown,
             'topProducts' => $topProducts,

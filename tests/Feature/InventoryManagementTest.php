@@ -212,7 +212,7 @@ class InventoryManagementTest extends TestCase
     {
         Storage::fake('public');
         $user = $this->userWithRole('administrator');
-        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s8sAAAAASUVORK5CYII=');
+        $png = UploadedFile::fake()->image('charger.png', 1, 1);
 
         $this->actingAs($user)->post(route('inventory.products.store'), [
             'name' => 'USB-C Charger',
@@ -223,7 +223,7 @@ class InventoryManagementTest extends TestCase
             'reorder_level' => '4',
             'initial_stock' => '0',
             'tracks_inventory' => '1',
-            'image' => UploadedFile::fake()->createWithContent('charger.png', $png),
+            'image' => $png,
         ])->assertRedirect();
 
         $product = Product::query()->where('sku', 'CHG-PHOTO')->firstOrFail();
@@ -233,12 +233,37 @@ class InventoryManagementTest extends TestCase
         $this->actingAs($user)->get(route('inventory.products.index'))->assertSee($product->image_path);
     }
 
+    public function test_large_product_photos_are_resized_before_storage(): void
+    {
+        Storage::fake('public');
+        $user = $this->userWithRole('administrator');
+
+        $this->actingAs($user)->post(route('inventory.products.store'), [
+            'name' => 'Large photo product',
+            'sku' => 'CHG-LARGE-PHOTO',
+            'unit_id' => Unit::query()->where('abbreviation', 'pc')->value('id'),
+            'purchase_price' => '250.00',
+            'selling_price' => '450.00',
+            'reorder_level' => '4',
+            'initial_stock' => '0',
+            'tracks_inventory' => '1',
+            'image' => UploadedFile::fake()->image('charger.jpg', 2000, 1000),
+        ])->assertRedirect();
+
+        $product = Product::query()->where('sku', 'CHG-LARGE-PHOTO')->firstOrFail();
+        $contents = Storage::disk('public')->get($product->image_path);
+        $imageSize = getimagesizefromstring($contents);
+
+        $this->assertSame(1600, $imageSize[0]);
+        $this->assertSame(800, $imageSize[1]);
+    }
+
     public function test_product_photo_uses_the_configured_private_storage_disk_and_temporary_url(): void
     {
         Storage::fake('supabase');
         config(['filesystems.product_image_disk' => 'supabase']);
         $user = $this->userWithRole('administrator');
-        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s8sAAAAASUVORK5CYII=');
+        $png = UploadedFile::fake()->image('charger.png', 1, 1);
 
         $this->actingAs($user)->post(route('inventory.products.store'), [
             'name' => 'USB-C Charger',
@@ -249,7 +274,7 @@ class InventoryManagementTest extends TestCase
             'reorder_level' => '4',
             'initial_stock' => '0',
             'tracks_inventory' => '1',
-            'image' => UploadedFile::fake()->createWithContent('charger.png', $png),
+            'image' => $png,
         ])->assertRedirect();
 
         $product = Product::query()->where('sku', 'CHG-PRIVATE-PHOTO')->firstOrFail();
@@ -286,7 +311,7 @@ class InventoryManagementTest extends TestCase
             'is_active' => true,
         ]);
         Storage::disk('supabase')->put($product->image_path, 'old photo');
-        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s8sAAAAASUVORK5CYII=');
+        $png = UploadedFile::fake()->image('new-charger.png', 1, 1);
 
         $this->actingAs($user)->put(route('inventory.products.update', $product), [
             'name' => $product->name,
@@ -297,7 +322,7 @@ class InventoryManagementTest extends TestCase
             'reorder_level' => '4',
             'tracks_inventory' => '1',
             'is_active' => '1',
-            'image' => UploadedFile::fake()->createWithContent('new-charger.png', $png),
+            'image' => $png,
         ])->assertRedirect();
 
         $product->refresh();

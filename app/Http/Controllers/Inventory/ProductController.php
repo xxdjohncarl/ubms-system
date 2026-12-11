@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Unit;
+use App\Services\Images\ProductImageOptimizer;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -81,14 +82,14 @@ class ProductController extends Controller
         return view('inventory.products.form', $this->formOptions() + ['product' => null]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, ProductImageOptimizer $imageOptimizer): RedirectResponse
     {
         $validated = $this->validateProduct($request);
         $initialStock = (float) ($validated['initial_stock'] ?? 0);
         $tracksInventory = (bool) ($validated['tracks_inventory'] ?? false);
         $brandName = $this->normalizeBrandName($validated['brand'] ?? null);
         unset($validated['brand']);
-        $imagePath = $this->storeProductImage($validated['image'] ?? null);
+        $imagePath = $this->storeProductImage($validated['image'] ?? null, $imageOptimizer);
         unset($validated['image']);
 
         if (! $tracksInventory && $initialStock > 0) {
@@ -168,7 +169,7 @@ class ProductController extends Controller
         return view('inventory.products.show', ['product' => $product]);
     }
 
-    public function update(Request $request, Product $product): RedirectResponse
+    public function update(Request $request, Product $product, ProductImageOptimizer $imageOptimizer): RedirectResponse
     {
         $validated = $this->validateProduct($request, $product);
         unset($validated['initial_stock']);
@@ -176,7 +177,7 @@ class ProductController extends Controller
         $validated['is_active'] = (bool) ($validated['is_active'] ?? false);
         $brandName = $this->normalizeBrandName($validated['brand'] ?? null);
         unset($validated['brand']);
-        $imagePath = $this->storeProductImage($validated['image'] ?? null);
+        $imagePath = $this->storeProductImage($validated['image'] ?? null, $imageOptimizer);
         unset($validated['image']);
 
         if ($imagePath !== null) {
@@ -332,7 +333,14 @@ class ProductController extends Controller
             'purchase_price' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
             'selling_price' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
             'reorder_level' => ['required', 'numeric', 'min:0', 'decimal:0,3'],
-            'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:2048'],
+            'image' => [
+                'nullable',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'extensions:jpg,jpeg,png,webp',
+                'dimensions:max_width=2400,max_height=2400',
+                'max:2048',
+            ],
             'tracks_inventory' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
             'initial_stock' => [$product ? 'nullable' : 'required', 'numeric', 'min:0', 'decimal:0,3'],
@@ -358,15 +366,17 @@ class ProductController extends Controller
         );
     }
 
-    private function storeProductImage(?UploadedFile $image): ?string
+    private function storeProductImage(?UploadedFile $image, ProductImageOptimizer $imageOptimizer): ?string
     {
         if ($image === null) {
             return null;
         }
 
-        $path = $image->store('products', $this->productImageDisk());
+        $disk = Storage::disk($this->productImageDisk());
+        $path = $image->hashName('products');
+        $stored = $disk->put($path, $imageOptimizer->optimize($image));
 
-        if (! is_string($path)) {
+        if (! $stored) {
             throw new RuntimeException('The product photo could not be stored.');
         }
 

@@ -8,6 +8,7 @@ use App\Models\Sale;
 use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 class SystemSettingsTest extends TestCase
@@ -17,6 +18,7 @@ class SystemSettingsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Cache::store('file')->forget('system-settings.company-profile');
         $this->seed();
     }
 
@@ -55,6 +57,7 @@ class SystemSettingsTest extends TestCase
             'subject_type' => SystemSetting::class,
             'subject_id' => $setting->id,
         ]);
+        $this->assertSame($profile, SystemSetting::companyProfile());
     }
 
     public function test_user_without_settings_permission_cannot_view_settings(): void

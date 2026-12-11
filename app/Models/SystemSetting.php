@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 
 #[Fillable([
     'group',
@@ -18,10 +19,12 @@ class SystemSetting extends Model
      */
     public static function companyProfile(): array
     {
-        $profile = static::query()
-            ->where('group', 'company')
-            ->where('key', 'profile')
-            ->first()?->value ?? [];
+        $profile = Cache::store('file')->rememberForever('system-settings.company-profile', static function (): array {
+            return static::query()
+                ->where('group', 'company')
+                ->where('key', 'profile')
+                ->first()?->value ?? [];
+        });
 
         return array_replace([
             'company_name' => 'High-End Retail',

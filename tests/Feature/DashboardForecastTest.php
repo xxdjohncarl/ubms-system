@@ -6,10 +6,13 @@ use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\Sale;
+use App\Models\SystemSetting;
 use App\Models\Unit;
 use App\Models\User;
 use DateTimeInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class DashboardForecastTest extends TestCase
@@ -64,6 +67,40 @@ class DashboardForecastTest extends TestCase
             ->assertOk()
             ->assertSee('Sales forecast unavailable')
             ->assertDontSee('Projected sales next 7 days');
+    }
+
+    public function test_dashboard_query_count_stays_constant_as_inventory_grows(): void
+    {
+        $administrator = $this->userWithDashboardPermission();
+        Cache::store('file')->forget('system-settings.company-profile');
+        SystemSetting::companyProfile();
+
+        $this->actingAs($administrator)->get(route('dashboard'))->assertOk();
+        $connection = DB::connection();
+        $connection->enableQueryLog();
+        $connection->flushQueryLog();
+        $this->actingAs($administrator)->get(route('dashboard'))->assertOk();
+        $smallCatalogQueryCount = count($connection->getQueryLog());
+
+        $unitId = Unit::query()->where('abbreviation', 'pc')->value('id');
+        for ($index = 1; $index <= 20; $index++) {
+            Product::query()->create([
+                'unit_id' => $unitId,
+                'sku' => 'QUERY-COUNT-'.$index,
+                'name' => 'Query count item '.$index,
+                'purchase_price' => 50,
+                'selling_price' => 100,
+                'stock_on_hand' => 1,
+                'reorder_level' => 2,
+                'tracks_inventory' => true,
+                'is_active' => true,
+            ]);
+        }
+
+        $connection->flushQueryLog();
+        $this->actingAs($administrator)->get(route('dashboard'))->assertOk();
+
+        $this->assertSame($smallCatalogQueryCount, count($connection->getQueryLog()));
     }
 
     private function userWithDashboardPermission(): User
