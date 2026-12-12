@@ -7,7 +7,7 @@
         <div>
             <p class="eyebrow">POINT OF SALE</p>
             <h1>Sales</h1>
-            <p>Review completed checkouts and ring up a new sale.</p>
+            <p>Track sales, service orders, payments, and outstanding balances.</p>
         </div>
         @if (auth()->user()->hasPermission('sales.create'))
             <a class="button button-primary" href="{{ route('sales.create') }}">＋ New sale</a>

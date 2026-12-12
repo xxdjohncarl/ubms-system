@@ -27,7 +27,8 @@ class PaymentController extends Controller
             ->with(['sale:id,sale_number,customer_id', 'sale.customer:id,name'])
             ->where('payments.status', 'completed')
             ->whereBetween('paid_at', [$period->fromUtc(), $period->toUtc()])
-            ->whereHas('sale', fn (Builder $sales): Builder => $sales->where('status', 'completed'))
+            ->whereHas('sale', fn (Builder $sales): Builder => $sales
+                ->whereIn('status', ['completed', 'pending_payment']))
             ->when($method !== 'all', fn (Builder $query): Builder => $query->where('method', $method))
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->whereHas('sale', function (Builder $sales) use ($search): void {

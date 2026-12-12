@@ -32,6 +32,7 @@ use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Reports\SalesReportController;
 use App\Http\Controllers\Sales\CustomerController;
 use App\Http\Controllers\Sales\SaleController;
+use App\Http\Controllers\Sales\SalePaymentController;
 use App\Http\Controllers\Services\ServiceJobController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -293,6 +294,10 @@ Route::middleware(['auth', 'permission:sales.view'])
         Route::get('/{sale}', [SaleController::class, 'show'])->name('show');
     });
 
+Route::post('/sales/{sale}/payments', [SalePaymentController::class, 'store'])
+    ->middleware(['auth', 'permission:sales.create'])
+    ->name('sales.payments.store');
+
 Route::middleware(['auth', 'permission:purchasing.manage'])
     ->prefix('/purchasing')
     ->name('purchasing.')
@@ -332,21 +337,29 @@ Route::middleware(['auth', 'permission:services.view'])
     ->name('services.')
     ->group(function (): void {
         Route::get('/', [ServiceJobController::class, 'index'])->name('index');
-        Route::get('/{serviceJob}', [ServiceJobController::class, 'show'])->name('show');
     });
+Route::get('/services/{serviceJob}', [ServiceJobController::class, 'show'])
+    ->middleware('auth')
+    ->name('services.show');
 
 Route::post('/services/{serviceJob}/assignments', [ServiceJobController::class, 'assign'])
     ->middleware(['auth', 'permission:services.assign'])
     ->name('services.assignments.store');
 Route::post('/services/{serviceJob}/updates', [ServiceJobController::class, 'update'])
-    ->middleware(['auth', 'permission:services.update'])
+    ->middleware('auth')
     ->name('services.updates.store');
 Route::post('/services/{serviceJob}/parts', [ServiceJobController::class, 'recordPart'])
     ->middleware(['auth', 'permission:services.parts.record'])
     ->name('services.parts.store');
-Route::post('/services/{serviceJob}/bill', [ServiceJobController::class, 'bill'])
+Route::delete('/services/{serviceJob}/parts/{servicePartUsed}', [ServiceJobController::class, 'removePart'])
+    ->middleware(['auth', 'permission:services.parts.record'])
+    ->name('services.parts.destroy');
+Route::post('/services/{serviceJob}/sales-order', [ServiceJobController::class, 'createOrder'])
     ->middleware(['auth', 'permission:services.bill'])
-    ->name('services.bill');
+    ->name('services.orders.store');
+Route::post('/services/{serviceJob}/release', [ServiceJobController::class, 'release'])
+    ->middleware(['auth', 'permission:services.bill'])
+    ->name('services.release');
 
 Route::post('/purchasing/orders/{purchaseOrder}/receipts', [PurchaseOrderController::class, 'receive'])
     ->middleware(['auth', 'permission:purchasing.receive'])

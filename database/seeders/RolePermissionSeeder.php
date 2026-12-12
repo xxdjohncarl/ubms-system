@@ -71,15 +71,9 @@ class RolePermissionSeeder extends Seeder
                 'services.view',
                 'services.create',
                 'services.assign',
-                'services.bill',
-                'leave.request',
-            ]),
-            'technician' => $this->ids($permissionIds, [
-                'dashboard.view',
-                'inventory.view',
-                'services.view',
                 'services.update',
                 'services.parts.record',
+                'services.bill',
                 'leave.request',
             ]),
             'hr_staff' => $this->ids($permissionIds, [
@@ -99,10 +93,9 @@ class RolePermissionSeeder extends Seeder
         ];
 
         $labels = [
-            'administrator' => ['Administrator', 'Full access to business modules and system configuration.'],
+            'administrator' => ['Admin', 'Full access to business modules and system configuration.'],
             'cashier' => ['Cashier', 'Point-of-sale, customer, and service intake access.'],
-            'technician' => ['Technician', 'Assigned service jobs and parts usage access.'],
-            'hr_staff' => ['HR Staff', 'Employee, attendance, leave, and payroll access.'],
+            'hr_staff' => ['HR', 'Employee, attendance, leave, and payroll access.'],
         ];
 
         foreach ($rolePermissions as $name => $ids) {

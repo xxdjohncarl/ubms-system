@@ -39,6 +39,7 @@ class StockLedger
         ?float $unitCost = null,
         ?int $previousQuantityMilliUnits = null,
         ?int $resultingQuantityMilliUnits = null,
+        ?int $serviceJobId = null,
     ): InventoryMovement {
         if (DB::transactionLevel() === 0) {
             throw new LogicException('Inventory changes must run inside a database transaction.');
@@ -86,6 +87,7 @@ class StockLedger
 
         return InventoryMovement::query()->create([
             'product_id' => $lockedProduct->id,
+            'service_job_id' => $serviceJobId,
             'from_location_id' => $fromLocation?->id,
             'to_location_id' => $toLocation?->id,
             'previous_quantity' => $previousQuantityMilliUnits === null ? null : $previousQuantityMilliUnits / 1000,

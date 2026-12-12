@@ -258,6 +258,8 @@ class SaleController extends Controller
                 'sale_id' => $sale->id,
                 'method' => $validated['payment_method'],
                 'amount' => $grossTotalCents / 100,
+                'tendered_amount' => $tenderedCents / 100,
+                'change_amount' => ($isCashPayment ? $tenderedCents - $grossTotalCents : 0) / 100,
                 'reference_number' => $validated['reference_number'] ?? null,
                 'status' => 'completed',
                 'received_by' => $request->user()->id,
@@ -313,8 +315,17 @@ class SaleController extends Controller
 
     public function show(Sale $sale): View
     {
-        $sale->load(['customer', 'cashier', 'items.product', 'payments']);
+        $sale->load(['customer', 'cashier', 'serviceJob', 'items.product', 'payments.receivedBy']);
+        $amountPaidCents = (int) round((float) $sale->payments
+            ->where('status', 'completed')
+            ->sum(fn (Payment $payment): float => (float) $payment->amount) * 100);
+        $balanceDue = max(0, (int) round((float) $sale->total * 100) - $amountPaidCents) / 100;
 
-        return view('sales.show', ['sale' => $sale]);
+        return view('sales.show', [
+            'sale' => $sale,
+            'amountPaid' => $amountPaidCents / 100,
+            'balanceDue' => $balanceDue,
+            'paymentToken' => (string) Str::uuid(),
+        ]);
     }
 }

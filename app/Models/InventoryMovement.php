@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 #[Fillable([
     'product_id',
+    'service_job_id',
     'from_location_id',
     'to_location_id',
     'previous_quantity',
@@ -36,6 +37,11 @@ class InventoryMovement extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function serviceJob(): BelongsTo
+    {
+        return $this->belongsTo(ServiceJob::class);
     }
 
     public function fromLocation(): BelongsTo

@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'sale_number',
     'checkout_token',
     'customer_id',
+    'service_job_id',
     'cashier_id',
     'status',
     'subtotal',
@@ -44,6 +45,11 @@ class Sale extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function serviceJob(): BelongsTo
+    {
+        return $this->belongsTo(ServiceJob::class);
     }
 
     public function cashier(): BelongsTo

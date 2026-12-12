@@ -24,6 +24,8 @@ use Illuminate\Support\Facades\Storage;
     'reorder_level',
     'tracks_inventory',
     'is_active',
+    'requires_serial_number',
+    'warranty_period_months',
 ])]
 class Product extends Model
 {
@@ -36,6 +38,7 @@ class Product extends Model
             'reorder_level' => 'decimal:3',
             'tracks_inventory' => 'boolean',
             'is_active' => 'boolean',
+            'requires_serial_number' => 'boolean',
         ];
     }
 
@@ -73,5 +76,10 @@ class Product extends Model
     public function inventoryBalances(): HasMany
     {
         return $this->hasMany(InventoryBalance::class);
+    }
+
+    public function installedUnits(): HasMany
+    {
+        return $this->hasMany(ServiceJobInstalledUnit::class);
     }
 }

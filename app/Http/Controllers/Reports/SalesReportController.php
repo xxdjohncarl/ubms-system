@@ -113,8 +113,8 @@ class SalesReportController extends Controller
 
         $paymentBreakdown = Payment::query()
             ->join('sales', 'sales.id', '=', 'payments.sale_id')
-            ->where('sales.status', 'completed')
-            ->whereBetween('sales.completed_at', [$from, $to])
+            ->whereIn('sales.status', ['completed', 'pending_payment'])
+            ->whereBetween('payments.paid_at', [$from, $to])
             ->where('payments.status', 'completed')
             ->select('payments.method', DB::raw('COUNT(*) as payment_count'), DB::raw('SUM(payments.amount) as payment_total'))
             ->groupBy('payments.method')

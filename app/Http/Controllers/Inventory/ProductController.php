@@ -99,6 +99,14 @@ class ProductController extends Controller
             'initial_stock',
         );
         $tracksInventory = (bool) ($validated['tracks_inventory'] ?? false);
+        $validated['requires_serial_number'] = (bool) ($validated['requires_serial_number'] ?? false);
+
+        if ($validated['requires_serial_number'] && ! $tracksInventory) {
+            throw ValidationException::withMessages([
+                'requires_serial_number' => 'Serialized products must track inventory.',
+            ]);
+        }
+
         $brandName = $this->normalizeBrandName($validated['brand'] ?? null);
         unset($validated['brand']);
         $imagePath = $this->storeProductImage($validated['image'] ?? null, $imageOptimizer);
@@ -204,6 +212,14 @@ class ProductController extends Controller
         unset($validated['initial_stock']);
         $validated['tracks_inventory'] = (bool) ($validated['tracks_inventory'] ?? false);
         $validated['is_active'] = (bool) ($validated['is_active'] ?? false);
+        $validated['requires_serial_number'] = (bool) ($validated['requires_serial_number'] ?? false);
+
+        if ($validated['requires_serial_number'] && ! $validated['tracks_inventory']) {
+            throw ValidationException::withMessages([
+                'requires_serial_number' => 'Serialized products must track inventory.',
+            ]);
+        }
+
         $brandName = $this->normalizeBrandName($validated['brand'] ?? null);
         unset($validated['brand']);
         $imagePath = $this->storeProductImage($validated['image'] ?? null, $imageOptimizer);
@@ -342,6 +358,8 @@ class ProductController extends Controller
             ],
             'tracks_inventory' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
+            'requires_serial_number' => ['sometimes', 'boolean'],
+            'warranty_period_months' => ['nullable', 'integer', 'between:1,1200'],
             'initial_stock' => [$product ? 'nullable' : 'required', 'numeric', 'min:0', 'decimal:0,3'],
         ]);
     }

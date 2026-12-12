@@ -47,24 +47,65 @@ class UserAdministrationTest extends TestCase
         $administrator = $this->userWithRole('administrator');
         $user = User::factory()->create();
         $user->roles()->attach(Role::query()->where('name', 'cashier')->firstOrFail());
-        $technicianRole = Role::query()->where('name', 'technician')->firstOrFail();
+        $hrRole = Role::query()->where('name', 'hr_staff')->firstOrFail();
 
         $this->actingAs($administrator)->put(route('admin.users.update', $user), [
             'name' => 'Updated Account',
             'email' => 'updated.account@example.test',
             'is_active' => false,
-            'role_ids' => [$technicianRole->id],
+            'role_ids' => [$hrRole->id],
         ])->assertRedirect(route('admin.users.index'));
 
         $updatedUser = $user->fresh();
         $this->assertSame('Updated Account', $updatedUser->name);
         $this->assertSame('updated.account@example.test', $updatedUser->email);
         $this->assertFalse($updatedUser->is_active);
-        $this->assertTrue($updatedUser->hasRole('technician'));
+        $this->assertTrue($updatedUser->hasRole('hr_staff'));
         $this->assertDatabaseHas('activity_logs', [
             'action' => 'admin.user_updated',
             'subject_id' => $user->id,
         ]);
+    }
+
+    public function test_administrator_cannot_assign_a_technician_login_role(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+        $user = User::factory()->create();
+        $cashierRole = Role::query()->where('name', 'cashier')->firstOrFail();
+        $technicianRole = Role::query()->create([
+            'name' => 'technician',
+            'label' => 'Technician',
+            'is_system' => false,
+        ]);
+        $user->roles()->attach($cashierRole);
+
+        $this->actingAs($administrator)
+            ->from(route('admin.users.index'))
+            ->put(route('admin.users.update', $user), [
+                'name' => $user->name,
+                'email' => $user->email,
+                'is_active' => true,
+                'role_ids' => [$technicianRole->id],
+            ])
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHasErrors([
+                'role_ids' => 'Technicians are employee positions and cannot be assigned as login roles.',
+            ]);
+
+        $this->assertTrue($user->fresh()->hasRole('cashier'));
+        $this->assertFalse($user->fresh()->hasRole('technician'));
+    }
+
+    public function test_user_administration_offers_only_the_three_system_role_labels(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+
+        $this->actingAs($administrator)->get(route('admin.users.index'))
+            ->assertOk()
+            ->assertSee('Admin')
+            ->assertSee('HR')
+            ->assertSee('Cashier')
+            ->assertDontSee('Technician');
     }
 
     public function test_user_without_user_management_permission_cannot_manage_accounts(): void

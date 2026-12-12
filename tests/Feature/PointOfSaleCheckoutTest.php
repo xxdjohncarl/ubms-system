@@ -262,11 +262,11 @@ class PointOfSaleCheckoutTest extends TestCase
         $this->assertSame('5.000', $product->fresh()->stock_on_hand);
     }
 
-    public function test_technician_cannot_access_pos_checkout(): void
+    public function test_hr_staff_cannot_access_pos_checkout(): void
     {
-        $technician = $this->userWithRole('technician');
+        $hrStaff = $this->userWithRole('hr_staff');
 
-        $this->actingAs($technician)->get(route('sales.create'))->assertForbidden();
+        $this->actingAs($hrStaff)->get(route('sales.create'))->assertForbidden();
     }
 
     private function userWithRole(string $roleName): User

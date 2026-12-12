@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class UserController extends Controller
@@ -35,7 +36,7 @@ class UserController extends Controller
                 ->orderBy('name')
                 ->paginate(15)
                 ->withQueryString(),
-            'roles' => Role::query()->orderBy('label')->get(),
+            'roles' => Role::query()->where('name', '!=', 'technician')->orderBy('label')->get(),
             'search' => $search,
             'activeUserCount' => User::query()->where('is_active', true)->count(),
             'administratorCount' => $this->activeAdministratorQuery()->count(),
@@ -54,6 +55,7 @@ class UserController extends Controller
 
         DB::transaction(function () use ($request, $validated): void {
             Role::query()->where('name', 'administrator')->lockForUpdate()->firstOrFail();
+            $this->ensureAssignableRoles($validated['role_ids']);
 
             $user = User::query()->create([
                 'name' => $validated['name'],
@@ -95,6 +97,8 @@ class UserController extends Controller
                 abort(403, 'You cannot deactivate your own administrator account or remove its administrator role.');
             }
 
+            $this->ensureAssignableRoles($validated['role_ids']);
+
             if ($wasActiveAdministrator && ! $willBeActiveAdministrator && $this->activeAdministratorQuery()->count() <= 1) {
                 abort(403, 'The last active administrator account cannot be deactivated or demoted.');
             }
@@ -123,6 +127,18 @@ class UserController extends Controller
         return User::query()
             ->where('is_active', true)
             ->whereHas('roles', fn (Builder $query) => $query->where('name', 'administrator'));
+    }
+
+    /**
+     * @param  list<int|string>  $roleIds
+     */
+    private function ensureAssignableRoles(array $roleIds): void
+    {
+        if (Role::query()->whereKey($roleIds)->where('name', 'technician')->exists()) {
+            throw ValidationException::withMessages([
+                'role_ids' => 'Technicians are employee positions and cannot be assigned as login roles.',
+            ]);
+        }
     }
 
     private function logChange(Request $request, User $subject, string $action): void

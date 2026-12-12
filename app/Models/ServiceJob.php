@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'job_number',
+    'job_type',
     'customer_id',
     'service_id',
     'sale_id',
@@ -22,11 +23,17 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'requested_service',
     'service_price',
     'expected_completion_at',
+    'installation_address',
+    'scheduled_at',
     'status',
     'payment_status',
     'service_notes',
     'created_by',
     'completed_at',
+    'completed_by',
+    'customer_signoff_confirmed',
+    'customer_signoff_name',
+    'customer_signoff_notes',
     'released_at',
 ])]
 class ServiceJob extends Model
@@ -36,7 +43,9 @@ class ServiceJob extends Model
         return [
             'service_price' => 'decimal:2',
             'expected_completion_at' => 'datetime',
+            'scheduled_at' => 'datetime',
             'completed_at' => 'datetime',
+            'customer_signoff_confirmed' => 'boolean',
             'released_at' => 'datetime',
         ];
     }
@@ -74,5 +83,15 @@ class ServiceJob extends Model
     public function serviceFeeEarning(): HasOne
     {
         return $this->hasOne(EmployeeServiceFeeEarning::class);
+    }
+
+    public function completedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    public function installedUnits(): HasMany
+    {
+        return $this->hasMany(ServiceJobInstalledUnit::class);
     }
 }

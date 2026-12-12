@@ -80,6 +80,11 @@ class Employee extends Model
         return $this->hasMany(Attendance::class);
     }
 
+    public function serviceAssignments(): HasMany
+    {
+        return $this->hasMany(ServiceAssignment::class);
+    }
+
     public function workSchedules(): HasMany
     {
         return $this->hasMany(WorkSchedule::class);

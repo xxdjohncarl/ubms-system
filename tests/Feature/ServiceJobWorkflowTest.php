@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
 use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\EmployeeServiceFeeEarning;
@@ -13,12 +14,14 @@ use App\Models\Role;
 use App\Models\Sale;
 use App\Models\ServiceAssignment;
 use App\Models\ServiceJob;
-use App\Models\ServiceJobUpdate;
 use App\Models\ServicePartUsed;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\WarehouseLocation;
+use App\Services\Inventory\StockLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class ServiceJobWorkflowTest extends TestCase
@@ -31,12 +34,18 @@ class ServiceJobWorkflowTest extends TestCase
         $this->seed();
     }
 
-    public function test_cashier_can_intake_and_assign_a_job_for_technician_work(): void
+    public function test_cashier_can_intake_assign_record_parts_and_complete_a_service_order(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $technician = $this->userWithRole('technician');
         $customer = $this->customer();
-        $product = $this->productWithStock(5, 'm');
+        $technician = $this->technicianEmployee();
+        $firstWarehouse = $this->warehouse('WH-001');
+        $secondWarehouse = $this->warehouse('WH-002');
+        $store = $this->warehouse('STORE-001');
+        $meterPart = $this->productWithStock(5, 'm', $firstWarehouse);
+        $this->addStock($meterPart, $secondWarehouse, 12, $cashier);
+        $this->addStock($meterPart, $store, 7, $cashier);
+        $piecePart = $this->productWithStock(5, 'pc', $store);
 
         $this->actingAs($cashier)->post(route('services.store'), [
             'customer_id' => $customer->id,
@@ -57,157 +66,273 @@ class ServiceJobWorkflowTest extends TestCase
             'status' => 'pending',
         ]);
 
-        $this->actingAs($cashier)->get(route('services.show', $job))
+        $showResponse = $this->actingAs($cashier)->get(route('services.show', $job))
             ->assertOk()
             ->assertSee($job->job_number)
-            ->assertSee('Device will not power on.');
+            ->assertSee('Device will not power on.')
+            ->assertSee($technician->fullName())
+            ->assertSee('data-location-name="Warehouse 1"', false)
+            ->assertSee('data-location-name="Warehouse 2"', false)
+            ->assertSee('data-location-name="Warehouse 3"', false)
+            ->assertSee('data-location-name="Retail Store"', false)
+            ->assertSee('data-stock=', false)
+            ->assertSee('Available')
+            ->assertDontSee('value="completed"', false)
+            ->assertSee('Move the job to In progress');
+        preg_match(
+            '/<option\s+value="'.$meterPart->id.'"\s+data-stock="([^"]*)"/s',
+            $showResponse->getContent(),
+            $meterStockMatch,
+        );
+        $this->assertArrayHasKey(1, $meterStockMatch);
+        $this->assertSame(
+            [
+                $firstWarehouse->id => 5,
+                $secondWarehouse->id => 12,
+                $store->id => 7,
+            ],
+            json_decode(
+                html_entity_decode($meterStockMatch[1], ENT_QUOTES | ENT_HTML5),
+                true,
+                flags: JSON_THROW_ON_ERROR,
+            ),
+        );
+
+        $this->actingAs($cashier)->get(route('services.index'))
+            ->assertOk()
+            ->assertSee($technician->fullName())
+            ->assertSee('Not recorded');
 
         $this->actingAs($cashier)->post(route('services.assignments.store', $job), [
-            'assignee' => 'user:'.$technician->id,
+            'assignee' => 'employee:'.$technician->id,
             'notes' => 'Please diagnose first.',
         ])->assertRedirect();
 
         $this->assertDatabaseHas('service_assignments', [
             'service_job_id' => $job->id,
-            'technician_id' => $technician->id,
+            'technician_id' => null,
+            'employee_id' => $technician->id,
             'ended_at' => null,
         ]);
 
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
             'status' => 'in_progress',
             'notes' => 'Initial diagnosis complete.',
         ])->assertRedirect();
 
-        $this->actingAs($technician)->post(route('services.parts.store', $job), [
-            'product_id' => $product->id,
+        $this->actingAs($cashier)->get(route('services.show', $job))
+            ->assertOk()
+            ->assertSee('value="completed"', false)
+            ->assertSee('creates its linked sales order');
+
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $meterPart->id,
+            'warehouse_location_id' => $firstWarehouse->id,
             'quantity' => '1.5',
             'notes' => 'Replacement power module.',
         ])->assertRedirect();
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $piecePart->id,
+            'warehouse_location_id' => $store->id,
+            'quantity' => '2',
+            'notes' => 'Replacement fasteners.',
+        ])->assertRedirect();
 
-        $this->assertSame('in_progress', $job->fresh()->status);
-        $this->assertSame('3.500', $product->fresh()->stock_on_hand);
-        $this->assertDatabaseHas('service_parts_used', [
-            'service_job_id' => $job->id,
-            'product_id' => $product->id,
-            'quantity' => 1.5,
-        ]);
+        $this->assertSame('24.000', $meterPart->fresh()->stock_on_hand);
+        $this->assertSame('5.000', $piecePart->fresh()->stock_on_hand);
+        $this->assertSame(2, ServicePartUsed::query()->where('service_job_id', $job->id)->count());
+        $this->assertSame(4, InventoryMovement::query()->where('movement_type', 'opening_balance')->count());
+
+        $this->from(route('services.show', $job))->actingAs($cashier)
+            ->post(route('services.updates.store', $job), [
+                'status' => 'completed',
+                'notes' => 'Repair complete and tested.',
+            ])->assertRedirect(route('services.show', $job));
+
+        $job->refresh();
+        $sale = Sale::query()->findOrFail($job->sale_id);
+        $this->assertSame('completed', $job->status);
+        $this->assertNotNull($job->completed_at);
+        $this->assertSame('pending_payment', $sale->status);
+        $this->assertSame('unpaid', $sale->payment_status);
+        $this->assertSame($job->id, $sale->service_job_id);
+        $this->assertSame('3.500', InventoryBalance::query()
+            ->where('location_id', $firstWarehouse->id)
+            ->where('product_id', $meterPart->id)
+            ->value('quantity'));
+        $this->assertSame('12.000', InventoryBalance::query()
+            ->where('location_id', $secondWarehouse->id)
+            ->where('product_id', $meterPart->id)
+            ->value('quantity'));
+        $this->assertSame('22.500', $meterPart->fresh()->stock_on_hand);
+        $this->assertSame('3.000', InventoryBalance::query()
+            ->where('location_id', $store->id)
+            ->where('product_id', $piecePart->id)
+            ->value('quantity'));
+        $this->assertSame(2, InventoryMovement::query()->where('movement_type', 'service_part')->count());
         $this->assertDatabaseHas('inventory_movements', [
-            'product_id' => $product->id,
+            'product_id' => $meterPart->id,
             'movement_type' => 'service_part',
             'quantity' => -1.5,
-            'reference_type' => ServiceJob::class,
-            'reference_id' => $job->id,
-        ]);
-        $this->assertSame(4, ServiceJobUpdate::query()->where('service_job_id', $job->id)->count());
-
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
-            'status' => 'completed',
-            'notes' => 'Repair complete and tested.',
-        ])->assertRedirect();
-
-        $this->assertSame('completed', $job->fresh()->status);
-        $this->assertNotNull($job->fresh()->completed_at);
-    }
-
-    public function test_cashier_can_assign_an_employee_with_the_technician_position(): void
-    {
-        $cashier = $this->userWithRole('cashier');
-        $employee = Employee::query()->create([
-            'employee_number' => 'EMP-TECH-001',
-            'first_name' => 'Morgan',
-            'last_name' => 'Technician',
-            'position_id' => Position::query()->where('code', 'TECHNICIAN')->value('id'),
-            'employment_type' => 'full_time',
-            'status' => 'active',
-        ]);
-        $job = $this->serviceJob($this->customer());
-
-        $this->actingAs($cashier)->get(route('services.show', $job))
-            ->assertOk()
-            ->assertSee('<option value="" disabled selected hidden>Choose technician</option>', false)
-            ->assertSee($employee->fullName());
-
-        $this->actingAs($cashier)->post(route('services.assignments.store', $job), [
-            'assignee' => 'employee:'.$employee->id,
-        ])->assertRedirect();
-
-        $this->assertDatabaseHas('service_assignments', [
+            'reference_type' => Sale::class,
+            'reference_id' => $sale->id,
             'service_job_id' => $job->id,
-            'technician_id' => null,
-            'employee_id' => $employee->id,
-            'ended_at' => null,
+            'from_location_id' => $firstWarehouse->id,
         ]);
+        $this->assertDatabaseHas('inventory_movements', [
+            'product_id' => $piecePart->id,
+            'movement_type' => 'service_part',
+            'quantity' => -2,
+            'service_job_id' => $job->id,
+            'from_location_id' => $store->id,
+        ]);
+        $this->assertDatabaseHas('sale_items', [
+            'sale_id' => $sale->id,
+            'item_type' => 'service',
+            'description' => 'Service fee - '.$job->job_number,
+            'line_total' => 250,
+        ]);
+        $this->assertDatabaseHas('sale_items', [
+            'sale_id' => $sale->id,
+            'product_id' => $piecePart->id,
+            'quantity' => 2,
+            'unit_price' => 175,
+        ]);
+        $this->assertFalse($job->assignments()->whereNull('ended_at')->exists());
 
-        $this->actingAs($cashier)->get(route('services.show', $job))
+        $this->actingAs($cashier)->post(route('services.orders.store', $job))
+            ->assertRedirect(route('sales.show', $sale))
+            ->assertSessionHas('status', 'This service job already has a linked sales order.');
+
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
+        $this->assertSame(2, InventoryMovement::query()->where('movement_type', 'service_part')->count());
+        $this->actingAs($cashier)->get(route('services.index'))
             ->assertOk()
-            ->assertSee($employee->fullName())
-            ->assertSee('Link an active Technician user account');
+            ->assertSee($technician->fullName())
+            ->assertSee('Available');
     }
 
-    public function test_completing_a_technician_repair_records_its_service_fee_once(): void
+    public function test_cashier_can_register_a_customer_during_service_intake(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $technician = $this->userWithRole('technician');
-        $employee = Employee::query()->create([
-            'employee_number' => 'EMP-FEE-001',
-            'user_id' => $technician->id,
-            'first_name' => 'Morgan',
-            'last_name' => 'Technician',
-            'position_id' => Position::query()->where('code', 'TECHNICIAN')->value('id'),
-            'employment_type' => 'full_time',
-            'status' => 'active',
-            'service_fee_per_completed_repair' => '125.00',
-        ]);
-        $job = $this->serviceJob($this->customer());
 
-        $this->actingAs($cashier)->post(route('services.assignments.store', $job), [
-            'assignee' => 'employee:'.$employee->id,
+        $this->actingAs($cashier)->post(route('services.store'), [
+            'customer_name' => 'Jordan Customer',
+            'customer_email' => 'jordan@example.test',
+            'customer_phone' => '555-0134',
+            'customer_contact' => '555-0134',
+            'device_type' => 'Tablet',
+            'reported_problem' => 'Screen is cracked.',
+            'requested_service' => 'Replace the screen.',
+            'service_price' => '300.00',
         ])->assertRedirect();
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+
+        $customer = Customer::query()->where('email', 'jordan@example.test')->firstOrFail();
+        $job = ServiceJob::query()->where('customer_id', $customer->id)->firstOrFail();
+        $this->assertStringStartsWith('CUS-', $customer->customer_number);
+        $this->assertSame($customer->id, $job->customer_id);
+        $this->assertDatabaseHas('activity_logs', [
+            'action' => 'customers.created',
+            'subject_id' => $customer->id,
+        ]);
+    }
+
+    public function test_absent_or_busy_employee_technicians_cannot_be_assigned(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $absentTechnician = $this->technicianEmployee();
+        $busyTechnician = $this->technicianEmployee();
+        $customer = $this->customer();
+        $targetJob = $this->serviceJob($customer);
+        $busyJob = ServiceJob::query()->create([
+            'job_number' => 'JOB-TEST-002',
+            'customer_id' => $customer->id,
+            'device_type' => 'Laptop',
+            'reported_problem' => 'Does not start.',
+            'requested_service' => 'Diagnose power issue.',
+            'service_price' => 200,
+            'status' => 'in_progress',
+            'payment_status' => 'unpaid',
+        ]);
+        $this->recordAttendance($absentTechnician, 'absent');
+        $this->assignTechnician($cashier, $busyJob, $busyTechnician);
+
+        $this->actingAs($cashier)->from(route('services.show', $targetJob))
+            ->post(route('services.assignments.store', $targetJob), [
+                'assignee' => 'employee:'.$absentTechnician->id,
+            ])->assertRedirect(route('services.show', $targetJob))
+            ->assertSessionHasErrors([
+                'assignee' => 'This technician is unavailable based on today\'s attendance.',
+            ]);
+
+        $this->actingAs($cashier)->from(route('services.show', $targetJob))
+            ->post(route('services.assignments.store', $targetJob), [
+                'assignee' => 'employee:'.$busyTechnician->id,
+            ])->assertRedirect(route('services.show', $targetJob))
+            ->assertSessionHasErrors([
+                'assignee' => 'This technician already has an active service job.',
+            ]);
+
+        $this->actingAs($cashier)->get(route('services.index'))
+            ->assertOk()
+            ->assertSee($absentTechnician->fullName())
+            ->assertSee($busyTechnician->fullName())
+            ->assertSee('Absent')
+            ->assertSee($busyJob->job_number);
+
+        $this->assertSame(0, $targetJob->assignments()->count());
+    }
+
+    public function test_completed_repairs_record_a_technician_service_fee_and_sales_order_once(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $technician = $this->technicianEmployee('125.00');
+        $job = $this->serviceJob($this->customer());
+        $this->assignTechnician($cashier, $job, $technician);
+
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
             'status' => 'in_progress',
             'notes' => 'Repair started.',
         ])->assertRedirect();
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
             'status' => 'completed',
             'notes' => 'Repair completed.',
         ])->assertRedirect();
 
         $earning = EmployeeServiceFeeEarning::query()->where('service_job_id', $job->id)->firstOrFail();
-        $this->assertSame($employee->id, $earning->employee_id);
+        $this->assertSame($technician->id, $earning->employee_id);
         $this->assertSame('125.00', $earning->amount);
         $this->assertNotNull($earning->completed_at);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
 
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
             'status' => 'completed',
             'notes' => 'Completion confirmed.',
         ])->assertRedirect();
 
         $this->assertDatabaseCount('employee_service_fee_earnings', 1);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
     }
 
-    public function test_technician_cannot_view_an_unassigned_service_job(): void
+    public function test_hr_staff_cannot_view_or_update_service_jobs(): void
     {
-        $technician = $this->userWithRole('technician');
+        $hrStaff = $this->userWithRole('hr_staff');
         $job = $this->serviceJob($this->customer());
 
-        $this->actingAs($technician)->get(route('services.show', $job))->assertForbidden();
+        $this->actingAs($hrStaff)->get(route('services.show', $job))->assertForbidden();
+        $this->actingAs($hrStaff)->post(route('services.updates.store', $job), [
+            'status' => 'in_progress',
+            'notes' => 'Unauthorized update.',
+        ])->assertForbidden();
     }
 
     public function test_completed_service_job_cannot_be_reopened(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $technician = $this->userWithRole('technician');
         $job = $this->serviceJob($this->customer());
         $job->update(['status' => 'completed', 'completed_at' => now()]);
-        ServiceAssignment::query()->create([
-            'service_job_id' => $job->id,
-            'technician_id' => $technician->id,
-            'assigned_by' => $cashier->id,
-            'assigned_at' => now(),
-        ]);
-        $updateCount = ServiceJobUpdate::query()->count();
 
-        $this->actingAs($technician)->from(route('services.show', $job))
+        $this->actingAs($cashier)->from(route('services.show', $job))
             ->post(route('services.updates.store', $job), [
                 'status' => 'in_progress',
                 'notes' => 'Attempted reopen.',
@@ -217,242 +342,618 @@ class ServiceJobWorkflowTest extends TestCase
             ]);
 
         $this->assertSame('completed', $job->fresh()->status);
-        $this->assertSame($updateCount, ServiceJobUpdate::query()->count());
+        $this->assertSame(0, Sale::query()->count());
     }
 
-    public function test_insufficient_parts_stock_does_not_create_usage_or_movement(): void
+    public function test_insufficient_stock_at_selected_location_does_not_create_part_usage_or_movement(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $technician = $this->userWithRole('technician');
         $job = $this->serviceJob($this->customer());
-        $product = $this->productWithStock(0);
-        ServiceAssignment::query()->create([
-            'service_job_id' => $job->id,
-            'technician_id' => $technician->id,
-            'assigned_by' => $cashier->id,
-            'assigned_at' => now(),
-        ]);
+        $warehouse = $this->warehouse('WH-001');
+        $otherWarehouse = $this->warehouse('WH-002');
+        $product = $this->productWithStock(2, 'pc', $warehouse);
+        $this->addStock($product, $otherWarehouse, 10, $cashier);
 
-        $this->actingAs($technician)->from(route('services.show', $job))
+        $this->actingAs($cashier)->from(route('services.show', $job))
             ->post(route('services.parts.store', $job), [
                 'product_id' => $product->id,
-                'quantity' => '1',
+                'warehouse_location_id' => $warehouse->id,
+                'quantity' => '3',
                 'notes' => 'Attempted part usage.',
             ])->assertRedirect(route('services.show', $job))
             ->assertSessionHasErrors([
                 'quantity' => 'There is not enough stock to record these parts.',
             ]);
 
-        $this->assertSame('0.000', $product->fresh()->stock_on_hand);
+        $this->assertSame('2.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
         $this->assertSame(0, ServicePartUsed::query()->count());
-        $this->assertSame(1, InventoryMovement::query()->count());
+        $this->assertSame('10.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $otherWarehouse->id)
+            ->value('quantity'));
+        $this->assertSame(2, InventoryMovement::query()->where('movement_type', 'opening_balance')->count());
     }
 
-    public function test_cashier_can_bill_service_and_used_parts_then_release_the_device(): void
+    public function test_zero_part_quantity_is_rejected_without_recording_usage(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $technician = $this->userWithRole('technician');
         $job = $this->serviceJob($this->customer());
-        $product = $this->productWithStock(5, 'm');
-        ServiceAssignment::query()->create([
-            'service_job_id' => $job->id,
-            'technician_id' => $technician->id,
-            'assigned_by' => $cashier->id,
-            'assigned_at' => now(),
-        ]);
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(2, 'pc', $warehouse);
 
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
-            'status' => 'in_progress',
-            'notes' => 'Repair started.',
-        ])->assertRedirect();
-        $this->actingAs($technician)->post(route('services.parts.store', $job), [
+        $this->actingAs($cashier)->from(route('services.show', $job))
+            ->post(route('services.parts.store', $job), [
+                'product_id' => $product->id,
+                'warehouse_location_id' => $warehouse->id,
+                'quantity' => '0',
+                'notes' => 'Invalid zero quantity.',
+            ])->assertRedirect(route('services.show', $job))
+            ->assertSessionHasErrors('quantity');
+
+        $this->assertSame('2.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(0, ServicePartUsed::query()->count());
+        $this->assertSame(0, InventoryMovement::query()->where('movement_type', 'service_part')->count());
+    }
+
+    public function test_removing_an_unissued_part_preserves_history_without_changing_stock(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $job = $this->serviceJob($this->customer());
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(5, 'pc', $warehouse);
+
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
             'product_id' => $product->id,
-            'quantity' => '1.5',
-            'notes' => 'Replacement power module.',
+            'warehouse_location_id' => $warehouse->id,
+            'quantity' => '2',
+            'notes' => 'Part not yet issued.',
         ])->assertRedirect();
-        $this->actingAs($technician)->post(route('services.updates.store', $job), [
-            'status' => 'completed',
-            'notes' => 'Repair complete.',
+        $part = ServicePartUsed::query()->firstOrFail();
+
+        $this->actingAs($cashier)->delete(route('services.parts.destroy', [$job, $part]))
+            ->assertRedirect();
+
+        $part->refresh();
+        $this->assertNotNull($part->removed_at);
+        $this->assertSame($cashier->id, $part->removed_by);
+        $this->assertNull($part->return_inventory_movement_id);
+        $this->assertModelExists($part);
+        $this->assertSame('5.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(0, InventoryMovement::query()->where('movement_type', 'service_part_return')->count());
+    }
+
+    public function test_removing_an_issued_part_returns_it_to_its_original_location_once(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $job = $this->serviceJob($this->customer());
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(5, 'pc', $warehouse);
+        $part = $this->recordIssuedPart($cashier, $job, $product, $warehouse, 2);
+
+        $this->actingAs($cashier)->delete(route('services.parts.destroy', [$job, $part]))
+            ->assertRedirect();
+        $this->actingAs($cashier)->delete(route('services.parts.destroy', [$job, $part]))
+            ->assertRedirect();
+
+        $part->refresh();
+        $this->assertModelExists($part);
+        $this->assertNotNull($part->removed_at);
+        $this->assertSame($cashier->id, $part->removed_by);
+        $this->assertNotNull($part->return_inventory_movement_id);
+        $this->assertSame('5.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'service_part_return')->count());
+        $this->assertDatabaseHas('inventory_movements', [
+            'id' => $part->return_inventory_movement_id,
+            'product_id' => $product->id,
+            'service_job_id' => $job->id,
+            'movement_type' => 'service_part_return',
+            'quantity' => 2,
+            'to_location_id' => $warehouse->id,
+            'performed_by' => $cashier->id,
+        ]);
+    }
+
+    public function test_cancelling_a_job_returns_issued_store_stock_once(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $job = $this->serviceJob($this->customer());
+        $job->update(['status' => 'in_progress']);
+        $store = $this->warehouse('STORE-001');
+        $product = $this->productWithStock(5, 'pc', $store);
+        $part = $this->recordIssuedPart($cashier, $job, $product, $store, 2);
+
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
+            'status' => 'cancelled',
+            'notes' => 'Customer cancelled the repair.',
+        ])->assertRedirect();
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
+            'status' => 'cancelled',
+            'notes' => 'Cancellation confirmed.',
         ])->assertRedirect();
 
+        $part->refresh();
+        $this->assertSame('cancelled', $job->fresh()->status);
+        $this->assertSame('5.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'service_part_return')->count());
+        $this->assertDatabaseHas('inventory_movements', [
+            'id' => $part->return_inventory_movement_id,
+            'product_id' => $product->id,
+            'service_job_id' => $job->id,
+            'movement_type' => 'service_part_return',
+            'quantity' => 2,
+            'to_location_id' => $store->id,
+            'performed_by' => $cashier->id,
+        ]);
+    }
+
+    public function test_installation_intake_defaults_address_and_supports_multiple_technicians(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $customer = $this->customer();
+        $customer->update(['address' => '18 Example Street, Manila']);
+        $firstTechnician = $this->technicianEmployee();
+        $secondTechnician = $this->technicianEmployee();
+        $scheduledAt = now(config('app.business_timezone'))->addDay()->startOfHour();
+
+        $this->actingAs($cashier)->get(route('services.create'))
+            ->assertOk()
+            ->assertSee('Job type')
+            ->assertSee('Installation address')
+            ->assertSee('Scheduled date and time');
+
+        $this->actingAs($cashier)->post(route('services.store'), [
+            'job_type' => 'installation',
+            'customer_id' => $customer->id,
+            'service_price' => '500.00',
+            'scheduled_at' => $scheduledAt->format('Y-m-d\TH:i'),
+        ])->assertRedirect();
+
+        $job = ServiceJob::query()->where('job_type', 'installation')->firstOrFail();
+        $this->assertSame('Installation', $job->device_type);
+        $this->assertSame('18 Example Street, Manila', $job->installation_address);
+        $this->assertSame(
+            $scheduledAt->format('Y-m-d H:i'),
+            $job->scheduled_at->setTimezone(config('app.business_timezone'))->format('Y-m-d H:i'),
+        );
+
+        $this->actingAs($cashier)->post(route('services.assignments.store', $job), [
+            'assignees' => [$firstTechnician->id, $secondTechnician->id],
+            'notes' => 'Installation crew.',
+        ])->assertRedirect();
+
+        $this->assertSame(2, $job->assignments()->whereNull('ended_at')->count());
+        $this->actingAs($cashier)->get(route('services.index', ['job_type' => 'installation']))
+            ->assertOk()
+            ->assertSee($job->job_number)
+            ->assertSee('Installation');
         $this->actingAs($cashier)->get(route('services.show', $job))
             ->assertOk()
-            ->assertSee('Bill &amp; release device', false)
-            ->assertSee('VAT (12% included)')
-            ->assertSee('₱49.55')
-            ->assertSee('₱462.50');
+            ->assertSee('Installation address')
+            ->assertSee('Scheduled')
+            ->assertSee($firstTechnician->fullName())
+            ->assertSee($secondTechnician->fullName());
+    }
 
-        $this->actingAs($cashier)->post(route('services.bill', $job), [
-            'payment_method' => 'cash',
-            'amount_tendered' => '500.00',
+    public function test_installation_part_recording_rejects_insufficient_stock(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $job = $this->installationJob($this->customer());
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(1, 'pc', $warehouse);
+
+        $this->actingAs($cashier)->from(route('services.show', $job))
+            ->post(route('services.parts.store', $job), [
+                'product_id' => $product->id,
+                'warehouse_location_id' => $warehouse->id,
+                'usage_type' => 'installed_product',
+                'quantity' => '2',
+                'notes' => 'Install two units.',
+            ])->assertRedirect(route('services.show', $job))
+            ->assertSessionHasErrors([
+                'quantity' => 'There is not enough stock to record these parts.',
+            ]);
+
+        $this->assertSame('1.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(0, ServicePartUsed::query()->count());
+        $this->assertSame(0, InventoryMovement::query()->where('movement_type', 'installation_product')->count());
+    }
+
+    public function test_installation_serial_numbers_cannot_be_reused_by_another_job(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(3, 'pc', $warehouse);
+        $product->update(['requires_serial_number' => true]);
+        $firstJob = $this->installationJob($this->customer(), 'JOB-INSTALL-001');
+        $secondJob = $this->installationJob($this->customer(), 'JOB-INSTALL-002');
+
+        $this->actingAs($cashier)->post(route('services.parts.store', $firstJob), [
+            'product_id' => $product->id,
+            'warehouse_location_id' => $warehouse->id,
+            'usage_type' => 'installed_product',
+            'quantity' => '1',
+            'serial_numbers' => 'UNIT-SERIAL-001',
+            'notes' => 'Install serialized product.',
+        ])->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, ServicePartUsed::query()->count());
+
+        $this->actingAs($cashier)->from(route('services.show', $secondJob))
+            ->post(route('services.parts.store', $secondJob), [
+                'product_id' => $product->id,
+                'warehouse_location_id' => $warehouse->id,
+                'usage_type' => 'installed_product',
+                'quantity' => '1',
+                'serial_numbers' => 'UNIT-SERIAL-001',
+                'notes' => 'Attempt duplicate serial.',
+            ])->assertRedirect(route('services.show', $secondJob))
+            ->assertSessionHasErrors([
+                'serial_numbers' => 'One or more serial numbers are already linked to another installation.',
+            ]);
+
+        $this->assertSame(1, ServicePartUsed::query()->count());
+        $this->assertSame('2.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+    }
+
+    public function test_installation_completion_creates_one_order_without_rededucting_stock_and_closes_after_payment(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $job = $this->installationJob($this->customer(), 'JOB-INSTALL-COMPLETE');
+        $job->update([
+            'status' => 'in_progress',
+            'service_notes' => 'Install in the customer living room.',
+        ]);
+        $this->assignTechnician($cashier, $job, $this->technicianEmployee());
+        $warehouse = $this->warehouse('WH-001');
+        $store = $this->warehouse('STORE-001');
+        $installedProduct = $this->productWithStock(3, 'pc', $warehouse);
+        $installedProduct->update([
+            'requires_serial_number' => true,
+            'warranty_period_months' => 24,
+        ]);
+        $material = $this->productWithStock(5, 'pc', $store);
+
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $installedProduct->id,
+            'warehouse_location_id' => $warehouse->id,
+            'usage_type' => 'installed_product',
+            'quantity' => '1',
+            'serial_numbers' => 'INSTALL-UNIT-100',
+            'notes' => 'Install display unit.',
+        ])->assertRedirect();
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $material->id,
+            'warehouse_location_id' => $store->id,
+            'usage_type' => 'material',
+            'quantity' => '2',
+            'notes' => 'Mounting materials.',
         ])->assertRedirect();
 
-        $sale = Sale::query()->firstOrFail();
-        $this->assertStringStartsWith('SVC-', $sale->sale_number);
-        $this->assertSame('412.95', $sale->subtotal);
-        $this->assertSame('49.55', $sale->tax_amount);
-        $this->assertSame('462.50', $sale->total);
-        $this->assertSame('37.50', $sale->change_amount);
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
+            'status' => 'completed',
+            'customer_signoff_name' => 'Jordan Customer',
+            'customer_signoff_notes' => 'Installation checked and accepted.',
+            'notes' => 'Installation complete.',
+        ])->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $job->refresh();
+        $sale = Sale::query()->findOrFail($job->sale_id);
+        $this->assertSame('sales_order_created', $job->status);
+        $this->assertSame($cashier->id, $job->completed_by);
+        $this->assertSame('Jordan Customer', $job->customer_signoff_name);
+        $this->assertSame('pending_payment', $sale->status);
+        $this->assertDatabaseHas('service_job_updates', [
+            'service_job_id' => $job->id,
+            'status' => 'completed',
+            'notes' => 'Installation complete.',
+        ]);
+        $this->assertDatabaseHas('service_job_updates', [
+            'service_job_id' => $job->id,
+            'status' => 'sales_order_created',
+            'notes' => 'Sales order '.$sale->sale_number.' created.',
+        ]);
+        $this->assertStringContainsString('Install in the customer living room.', $sale->notes);
+        $this->assertStringContainsString('Mounting materials.', $sale->notes);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
+        $this->assertSame(3, $sale->items()->count());
         $this->assertDatabaseHas('sale_items', [
             'sale_id' => $sale->id,
             'item_type' => 'service',
-            'description' => 'Service fee - '.$job->job_number,
-            'line_total' => 200,
+            'description' => 'Installation labor - '.$job->job_number,
+            'line_total' => 300,
         ]);
         $this->assertDatabaseHas('sale_items', [
             'sale_id' => $sale->id,
-            'item_type' => 'product',
-            'product_id' => $product->id,
-            'quantity' => 1.5,
-            'unit_price' => 175,
-            'line_total' => 262.5,
+            'product_id' => $installedProduct->id,
+            'quantity' => 1,
         ]);
-        $this->assertDatabaseHas('payments', [
+        $this->assertDatabaseHas('sale_items', [
             'sale_id' => $sale->id,
-            'method' => 'cash',
-            'amount' => 462.5,
-            'status' => 'completed',
+            'product_id' => $material->id,
+            'quantity' => 2,
         ]);
-        $this->assertSame('released', $job->fresh()->status);
+        $this->assertSame(1, $job->installedUnits()->count());
+        $this->assertSame(
+            $job->completed_at->setTimezone(config('app.business_timezone'))->toDateString(),
+            $job->installedUnits()->firstOrFail()->warranty_started_at->toDateString(),
+        );
+        $this->assertDatabaseHas('service_job_installed_units', [
+            'service_job_id' => $job->id,
+            'product_id' => $installedProduct->id,
+            'customer_id' => $job->customer_id,
+            'serial_number' => 'INSTALL-UNIT-100',
+            'warranty_period_months' => 24,
+        ]);
+        $this->assertSame('2.000', InventoryBalance::query()
+            ->where('product_id', $installedProduct->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame('3.000', InventoryBalance::query()
+            ->where('product_id', $material->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
+        $this->assertSame(2, InventoryMovement::query()
+            ->whereIn('movement_type', ['installation_product', 'installation_material'])
+            ->count());
+
+        $this->actingAs($cashier)->post(route('sales.payments.store', $sale), [
+            'idempotency_key' => (string) Str::uuid(),
+            'payment_method' => 'cash',
+            'amount_tendered' => '100.00',
+        ])->assertRedirect(route('sales.show', $sale));
+
+        $job->refresh();
+        $this->assertSame('sales_order_created', $job->status);
+        $this->assertSame('partial', $job->payment_status);
+
+        $sale->refresh();
+        $this->actingAs($cashier)->post(route('sales.payments.store', $sale), [
+            'idempotency_key' => (string) Str::uuid(),
+            'payment_method' => 'cash',
+            'amount_tendered' => number_format((float) $sale->total - 100, 2, '.', ''),
+        ])->assertRedirect(route('sales.show', $sale));
+
+        $this->assertSame('closed', $job->fresh()->status);
         $this->assertSame('paid', $job->fresh()->payment_status);
-        $this->assertSame($sale->id, $job->fresh()->sale_id);
-        $this->assertNotNull($job->fresh()->released_at);
-        $this->assertSame('3.500', $product->fresh()->stock_on_hand);
-        $this->assertSame(2, InventoryMovement::query()->count());
-        $this->actingAs($cashier)->get(route('sales.show', $sale))
-            ->assertOk()
-            ->assertSee($sale->sale_number)
-            ->assertSee('VAT (12% included)')
-            ->assertSee('₱49.55')
-            ->assertSee('₱37.50')
-            ->assertSee('Service fee - '.$job->job_number)
-            ->assertSee($product->name);
-        $this->actingAs($cashier)->get(route('services.show', $job))
-            ->assertOk()
-            ->assertSee($sale->sale_number)
-            ->assertSee('View receipt');
-        $this->assertDatabaseHas('activity_logs', [
-            'action' => 'services.job_billed',
-            'subject_id' => $job->id,
-        ]);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
+        $this->assertSame(2, InventoryMovement::query()
+            ->whereIn('movement_type', ['installation_product', 'installation_material'])
+            ->count());
     }
 
-    public function test_cashier_cannot_bill_a_service_job_before_completion(): void
+    public function test_cancelling_an_installation_returns_issued_stock_to_its_original_location(): void
     {
         $cashier = $this->userWithRole('cashier');
-        $job = $this->serviceJob($this->customer());
+        $job = $this->installationJob($this->customer(), 'JOB-INSTALL-CANCEL');
+        $job->update(['status' => 'in_progress']);
+        $store = $this->warehouse('STORE-001');
+        $product = $this->productWithStock(5, 'pc', $store);
+        $product->update(['requires_serial_number' => true]);
 
-        $this->actingAs($cashier)->from(route('services.show', $job))
-            ->post(route('services.bill', $job), [
-                'payment_method' => 'cash',
-                'amount_tendered' => '200.00',
-            ])->assertRedirect(route('services.show', $job))
-            ->assertSessionHasErrors([
-                'billing' => 'Only completed, unpaid service jobs can be billed.',
-            ]);
-
-        $this->assertDatabaseCount('sales', 0);
-        $this->assertDatabaseCount('payments', 0);
-        $this->assertSame('unpaid', $job->fresh()->payment_status);
-    }
-
-    public function test_cashier_cannot_complete_service_billing_with_insufficient_tendered_amount(): void
-    {
-        $cashier = $this->userWithRole('cashier');
-        $job = $this->serviceJob($this->customer());
-        $job->update(['status' => 'completed', 'completed_at' => now()]);
-
-        $this->actingAs($cashier)->from(route('services.show', $job))
-            ->post(route('services.bill', $job), [
-                'payment_method' => 'cash',
-                'amount_tendered' => '199.99',
-            ])->assertRedirect(route('services.show', $job))
-            ->assertSessionHasErrors([
-                'amount_tendered' => 'The amount tendered must cover the service job total.',
-            ]);
-
-        $this->assertDatabaseCount('sales', 0);
-        $this->assertSame('completed', $job->fresh()->status);
-        $this->assertSame('unpaid', $job->fresh()->payment_status);
-    }
-
-    public function test_technician_cannot_bill_a_completed_service_job(): void
-    {
-        $technician = $this->userWithRole('technician');
-        $job = $this->serviceJob($this->customer());
-        $job->update(['status' => 'completed', 'completed_at' => now()]);
-
-        $this->actingAs($technician)->post(route('services.bill', $job), [
-            'payment_method' => 'cash',
-            'amount_tendered' => '200.00',
-        ])->assertForbidden();
-
-        $this->assertDatabaseCount('sales', 0);
-        $this->assertSame('unpaid', $job->fresh()->payment_status);
-    }
-
-    public function test_cashier_cannot_bill_the_same_service_job_twice(): void
-    {
-        $cashier = $this->userWithRole('cashier');
-        $job = $this->serviceJob($this->customer());
-        $job->update(['status' => 'completed', 'completed_at' => now()]);
-        $payment = [
-            'payment_method' => 'cash',
-            'amount_tendered' => '200.00',
-        ];
-
-        $this->actingAs($cashier)->post(route('services.bill', $job), $payment)->assertRedirect();
-        $this->from(route('services.show', $job))->post(route('services.bill', $job), $payment)
-            ->assertRedirect(route('services.show', $job))
-            ->assertSessionHasErrors([
-                'billing' => 'Only completed, unpaid service jobs can be billed.',
-            ]);
-
-        $this->assertDatabaseCount('sales', 1);
-        $this->assertDatabaseCount('payments', 1);
-        $this->assertSame('released', $job->fresh()->status);
-    }
-
-    public function test_cashier_can_record_non_cash_payment_for_a_service_job(): void
-    {
-        $cashier = $this->userWithRole('cashier');
-        $job = $this->serviceJob($this->customer());
-        $job->update(['status' => 'completed', 'completed_at' => now()]);
-
-        $this->actingAs($cashier)->post(route('services.bill', $job), [
-            'payment_method' => 'mobile_wallet',
-            'amount_tendered' => '200.00',
-            'reference_number' => 'MW-REF-2026-01',
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $product->id,
+            'warehouse_location_id' => $store->id,
+            'usage_type' => 'installed_product',
+            'quantity' => '1',
+            'serial_numbers' => 'CANCELLED-UNIT-001',
+            'notes' => 'Reserve installation unit.',
         ])->assertRedirect();
 
-        $sale = Sale::query()->firstOrFail();
-        $this->assertDatabaseHas('payments', [
-            'sale_id' => $sale->id,
-            'method' => 'mobile_wallet',
-            'amount' => 200,
-            'reference_number' => 'MW-REF-2026-01',
-            'status' => 'completed',
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
+            'status' => 'cancelled',
+            'notes' => 'Installation cancelled by customer.',
+        ])->assertRedirect();
+
+        $this->assertSame('cancelled', $job->fresh()->status);
+        $this->assertSame('5.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
+        $this->assertDatabaseHas('inventory_movements', [
+            'product_id' => $product->id,
+            'service_job_id' => $job->id,
+            'movement_type' => 'service_part_return',
+            'quantity' => 1,
+            'to_location_id' => $store->id,
         ]);
-        $this->assertSame('released', $job->fresh()->status);
+
+        $replacementJob = $this->installationJob($this->customer(), 'JOB-INSTALL-CANCEL-RETRY');
+        $this->actingAs($cashier)->post(route('services.parts.store', $replacementJob), [
+            'product_id' => $product->id,
+            'warehouse_location_id' => $store->id,
+            'usage_type' => 'installed_product',
+            'quantity' => '1',
+            'serial_numbers' => 'CANCELLED-UNIT-001',
+            'notes' => 'Reuse returned unit.',
+        ])->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('4.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
     }
 
-    public function test_non_cash_service_billing_requires_a_payment_reference(): void
+    public function test_hr_cannot_complete_an_assigned_installation_job(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $hrStaff = $this->userWithRole('hr_staff');
+        $job = $this->installationJob($this->customer(), 'JOB-INSTALL-AUTH');
+        $job->update(['status' => 'in_progress']);
+        $this->assignTechnician($cashier, $job, $this->technicianEmployee());
+
+        $this->actingAs($hrStaff)->post(route('services.updates.store', $job), [
+            'status' => 'completed',
+            'customer_signoff_confirmed' => '1',
+            'notes' => 'Unauthorized completion attempt.',
+        ])->assertForbidden();
+
+        $this->assertSame('in_progress', $job->fresh()->status);
+        $this->assertNull($job->fresh()->sale_id);
+        $this->assertSame(0, Sale::query()->count());
+    }
+
+    public function test_assigned_technician_can_complete_an_installation_without_a_user_role(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $technicianUser = User::factory()->create();
+        $technician = $this->technicianEmployee();
+        $technician->update(['user_id' => $technicianUser->id]);
+        $job = $this->installationJob($this->customer(), 'JOB-INSTALL-TECH');
+        $job->update(['status' => 'in_progress']);
+        $this->assignTechnician($cashier, $job, $technician);
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(2, 'pc', $warehouse);
+
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $product->id,
+            'warehouse_location_id' => $warehouse->id,
+            'usage_type' => 'installed_product',
+            'quantity' => '1',
+            'notes' => 'Install unit.',
+        ])->assertRedirect();
+
+        $this->actingAs($technicianUser)->get(route('services.show', $job))
+            ->assertOk()
+            ->assertSee('Update job');
+        $this->actingAs($technicianUser)->post(route('services.updates.store', $job), [
+            'status' => 'completed',
+            'customer_signoff_confirmed' => '1',
+            'notes' => 'Installation completed by assigned technician.',
+        ])->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('sales_order_created', $job->fresh()->status);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $job->id)->count());
+    }
+
+    public function test_only_one_job_can_complete_against_the_last_available_unit(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $warehouse = $this->warehouse('WH-001');
+        $product = $this->productWithStock(1, 'pc', $warehouse);
+        $firstJob = $this->serviceJob($this->customer(), 'JOB-TEST-001');
+        $secondJob = $this->serviceJob($this->customer(), 'JOB-TEST-002');
+
+        foreach ([$firstJob, $secondJob] as $job) {
+            $technician = $this->technicianEmployee();
+            $this->assignTechnician($cashier, $job, $technician);
+            $job->update(['status' => 'in_progress']);
+            $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+                'product_id' => $product->id,
+                'warehouse_location_id' => $warehouse->id,
+                'quantity' => '1',
+                'notes' => 'Part reserved for repair.',
+            ])->assertRedirect();
+        }
+
+        $this->actingAs($cashier)->post(route('services.updates.store', $firstJob), [
+            'status' => 'completed',
+            'notes' => 'First repair complete.',
+        ])->assertRedirect();
+        $this->actingAs($cashier)->from(route('services.show', $secondJob))
+            ->post(route('services.updates.store', $secondJob), [
+                'status' => 'completed',
+                'notes' => 'Second repair complete.',
+            ])->assertRedirect(route('services.show', $secondJob))
+            ->assertSessionHasErrors('quantity');
+
+        $this->assertSame('completed', $firstJob->fresh()->status);
+        $this->assertSame('in_progress', $secondJob->fresh()->status);
+        $this->assertSame(1, Sale::query()->where('service_job_id', $firstJob->id)->count());
+        $this->assertSame(0, Sale::query()->where('service_job_id', $secondJob->id)->count());
+        $this->assertSame('0.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'service_part')->count());
+    }
+
+    public function test_completion_rolls_back_order_and_status_if_warehouse_stock_is_no_longer_available(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $warehouse = $this->warehouse('WH-001');
+        $technician = $this->technicianEmployee();
+        $job = $this->serviceJob($this->customer());
+        $product = $this->productWithStock(2, 'pc', $warehouse);
+        $this->assignTechnician($cashier, $job, $technician);
+
+        $this->actingAs($cashier)->post(route('services.updates.store', $job), [
+            'status' => 'in_progress',
+            'notes' => 'Repair started.',
+        ])->assertRedirect();
+        $this->actingAs($cashier)->post(route('services.parts.store', $job), [
+            'product_id' => $product->id,
+            'warehouse_location_id' => $warehouse->id,
+            'quantity' => '2',
+            'notes' => 'Part used during repair.',
+        ])->assertRedirect();
+
+        DB::transaction(function () use ($cashier, $product, $warehouse): void {
+            app(StockLedger::class)->change(
+                $product,
+                $warehouse,
+                -1000,
+                'adjustment',
+                $cashier,
+                'Test stock became unavailable.',
+                fromLocation: $warehouse,
+            );
+        });
+
+        $this->actingAs($cashier)->from(route('services.show', $job))
+            ->post(route('services.updates.store', $job), [
+                'status' => 'completed',
+                'notes' => 'Repair complete.',
+            ])->assertRedirect(route('services.show', $job))
+            ->assertSessionHasErrors('quantity');
+
+        $this->assertSame('in_progress', $job->fresh()->status);
+        $this->assertNull($job->fresh()->sale_id);
+        $this->assertSame(0, Sale::query()->count());
+        $this->assertSame('1.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame(0, InventoryMovement::query()->where('movement_type', 'service_part')->count());
+    }
+
+    public function test_cashier_cannot_create_a_sales_order_before_repair_completion(): void
     {
         $cashier = $this->userWithRole('cashier');
         $job = $this->serviceJob($this->customer());
-        $job->update(['status' => 'completed', 'completed_at' => now()]);
 
         $this->actingAs($cashier)->from(route('services.show', $job))
-            ->post(route('services.bill', $job), [
-                'payment_method' => 'card',
-                'amount_tendered' => '200.00',
-            ])->assertRedirect(route('services.show', $job))
+            ->post(route('services.orders.store', $job))
+            ->assertRedirect(route('services.show', $job))
             ->assertSessionHasErrors([
-                'reference_number' => 'The reference number field is required.',
+                'order' => 'Only completed repairs can have a sales order.',
             ]);
 
-        $this->assertDatabaseCount('sales', 0);
-        $this->assertDatabaseCount('payments', 0);
+        $this->assertSame(0, Sale::query()->count());
+        $this->assertSame('pending', $job->fresh()->status);
     }
 
     public function test_cashier_can_create_a_customer_with_a_generated_number(): void
@@ -485,16 +986,16 @@ class ServiceJobWorkflowTest extends TestCase
     private function customer(): Customer
     {
         return Customer::query()->create([
-            'customer_number' => 'CUS-TEST-001',
+            'customer_number' => 'CUS-TEST-'.str_pad((string) (Customer::query()->count() + 1), 3, '0', STR_PAD_LEFT),
             'name' => 'Service Customer',
             'phone' => '555-0101',
         ]);
     }
 
-    private function serviceJob(Customer $customer): ServiceJob
+    private function serviceJob(Customer $customer, string $jobNumber = 'JOB-TEST-001'): ServiceJob
     {
         return ServiceJob::query()->create([
-            'job_number' => 'JOB-TEST-001',
+            'job_number' => $jobNumber,
             'customer_id' => $customer->id,
             'device_type' => 'Laptop',
             'reported_problem' => 'Does not start.',
@@ -505,12 +1006,70 @@ class ServiceJobWorkflowTest extends TestCase
         ]);
     }
 
-    private function productWithStock(float $quantity, string $unitAbbreviation = 'pc'): Product
+    private function installationJob(Customer $customer, string $jobNumber = 'JOB-INSTALL-TEST'): ServiceJob
+    {
+        return ServiceJob::query()->create([
+            'job_number' => $jobNumber,
+            'job_type' => 'installation',
+            'customer_id' => $customer->id,
+            'device_type' => 'Installation',
+            'reported_problem' => 'Installation job',
+            'service_price' => 300,
+            'installation_address' => '18 Example Street, Manila',
+            'scheduled_at' => now()->addDay(),
+            'status' => 'pending',
+            'payment_status' => 'unpaid',
+        ]);
+    }
+
+    private function technicianEmployee(?string $serviceFee = null): Employee
+    {
+        $count = Employee::query()->count() + 1;
+
+        return Employee::query()->create([
+            'employee_number' => 'EMP-TECH-'.str_pad((string) $count, 3, '0', STR_PAD_LEFT),
+            'first_name' => 'Tech',
+            'last_name' => 'Employee '.$count,
+            'position_id' => Position::query()->where('code', 'TECHNICIAN')->value('id'),
+            'employment_type' => 'full_time',
+            'status' => 'active',
+            'service_fee_per_completed_repair' => $serviceFee,
+        ]);
+    }
+
+    private function recordAttendance(Employee $employee, string $status): void
+    {
+        Attendance::query()->create([
+            'employee_id' => $employee->id,
+            'attendance_date' => today()->toDateString(),
+            'status' => $status,
+            'break_minutes' => 0,
+            'late_minutes' => 0,
+            'overtime_minutes' => 0,
+        ]);
+    }
+
+    private function assignTechnician(User $cashier, ServiceJob $job, Employee $employee): void
+    {
+        ServiceAssignment::query()->create([
+            'service_job_id' => $job->id,
+            'employee_id' => $employee->id,
+            'assigned_by' => $cashier->id,
+            'assigned_at' => now(),
+        ]);
+    }
+
+    private function warehouse(string $code): WarehouseLocation
+    {
+        return WarehouseLocation::query()->where('code', $code)->firstOrFail();
+    }
+
+    private function productWithStock(float $quantity, string $unitAbbreviation, WarehouseLocation $warehouse): Product
     {
         $product = Product::query()->create([
             'unit_id' => Unit::query()->where('abbreviation', $unitAbbreviation)->value('id'),
-            'sku' => 'PART-TEST-001',
-            'name' => 'Power module',
+            'sku' => 'PART-TEST-'.str_pad((string) (Product::query()->count() + 1), 3, '0', STR_PAD_LEFT),
+            'name' => 'Power module '.(Product::query()->count() + 1),
             'purchase_price' => 100,
             'selling_price' => 175,
             'stock_on_hand' => $quantity,
@@ -521,17 +1080,69 @@ class ServiceJobWorkflowTest extends TestCase
 
         InventoryMovement::query()->create([
             'product_id' => $product->id,
+            'to_location_id' => $warehouse->id,
             'movement_type' => 'opening_balance',
             'quantity' => $quantity,
             'unit_cost' => 100,
             'notes' => 'Test opening stock.',
         ]);
         InventoryBalance::query()->create([
-            'location_id' => WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+            'location_id' => $warehouse->id,
             'product_id' => $product->id,
             'quantity' => $quantity,
         ]);
 
         return $product;
+    }
+
+    private function addStock(
+        Product $product,
+        WarehouseLocation $location,
+        float $quantity,
+        User $cashier,
+    ): void {
+        DB::transaction(function () use ($product, $location, $quantity, $cashier): void {
+            app(StockLedger::class)->change(
+                $product,
+                $location,
+                (int) round($quantity * 1000),
+                'opening_balance',
+                $cashier,
+                'Test opening stock.',
+                toLocation: $location,
+            );
+        });
+    }
+
+    private function recordIssuedPart(
+        User $cashier,
+        ServiceJob $job,
+        Product $product,
+        WarehouseLocation $location,
+        float $quantity,
+    ): ServicePartUsed {
+        $movement = DB::transaction(fn (): InventoryMovement => app(StockLedger::class)->change(
+            $product,
+            $location,
+            -(int) round($quantity * 1000),
+            'service_part',
+            $cashier,
+            'Test part issued for service job.',
+            ServiceJob::class,
+            $job->id,
+            fromLocation: $location,
+            serviceJobId: $job->id,
+        ));
+
+        return ServicePartUsed::query()->create([
+            'service_job_id' => $job->id,
+            'product_id' => $product->id,
+            'warehouse_location_id' => $location->id,
+            'inventory_movement_id' => $movement->id,
+            'recorded_by' => $cashier->id,
+            'quantity' => $quantity,
+            'unit_cost' => $product->purchase_price,
+            'notes' => 'Part issued for a test.',
+        ]);
     }
 }

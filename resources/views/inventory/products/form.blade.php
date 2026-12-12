@@ -64,6 +64,7 @@
                     <label>Purchase price<input name="purchase_price" type="number" step="0.01" min="0" value="{{ old('purchase_price', $product?->purchase_price ?? '0.00') }}" required></label>
                     <label>Selling price<input name="selling_price" type="number" step="0.01" min="0" value="{{ old('selling_price', $product?->selling_price ?? '0.00') }}" required></label>
                     <label>Reorder level<input name="reorder_level" type="number" step="0.001" min="0" value="{{ old('reorder_level', $product?->reorder_level ?? '0') }}" required></label>
+                    <label>Warranty period (months)<input name="warranty_period_months" type="number" min="1" max="1200" step="1" value="{{ old('warranty_period_months', $product?->warranty_period_months) }}"><span class="product-field-hint">Optional; copied to each installed unit.</span></label>
                     @unless ($product)
                         <label>Opening stock<input name="initial_stock" type="number" step="0.001" min="0" value="{{ old('initial_stock', '0') }}" required></label>
                     @endunless
@@ -80,6 +81,7 @@
                     <label>Description<textarea name="description" rows="4" maxlength="5000" placeholder="Add a short product description">{{ old('description', $product?->description) }}</textarea></label>
                 </div>
                 <label class="checkbox-row product-toggle"><input type="checkbox" name="tracks_inventory" value="1" @checked(old('tracks_inventory', $product?->tracks_inventory ?? true))><span>Track stock for this product</span></label>
+                <label class="checkbox-row product-toggle"><input type="checkbox" name="requires_serial_number" value="1" @checked(old('requires_serial_number', $product?->requires_serial_number ?? false))><span>Require a unique serial number when installed</span></label>
                 <label class="checkbox-row product-toggle"><input type="checkbox" name="is_active" value="1" @checked(old('is_active', $product?->is_active ?? true))><span>Available for sale</span></label>
                 <button class="button button-primary" type="submit">{{ $product ? 'Save product' : 'Create product' }}</button>
             </form>

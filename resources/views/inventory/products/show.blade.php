@@ -44,6 +44,8 @@
                 <div><dt>Brand</dt><dd>{{ $product->brand?->name ?? 'Unbranded' }}</dd></div>
                 <div><dt>Total stock across locations</dt><dd>{{ $product->tracks_inventory ? number_format((float) $product->stock_on_hand, 3) : 'Not tracked' }}</dd></div>
                 <div><dt>Unit</dt><dd>{{ $product->unit->abbreviation }}</dd></div>
+                <div><dt>Installation serial number</dt><dd>{{ $product->requires_serial_number ? 'Required per unit' : 'Not required' }}</dd></div>
+                <div><dt>Warranty period</dt><dd>{{ $product->warranty_period_months ? $product->warranty_period_months.' months' : '—' }}</dd></div>
                 @if (auth()->user()->hasPermission('inventory.manage'))
                     <div><dt>Cost price</dt><dd>₱{{ number_format((float) $product->purchase_price, 2) }}</dd></div>
                 @endif

@@ -1,22 +1,30 @@
 @extends('layouts.app')
 
-@section('title', 'Sale receipt')
+@section('title', $sale->service_job_id ? 'Sales order' : 'Sale receipt')
 
 @section('content')
     <section class="page-heading no-print">
         <div>
-            <p class="eyebrow">POINT OF SALE</p>
-            <h1>Sale receipt</h1>
-            <p>{{ $sale->sale_number }} · {{ $sale->completed_at?->format('M j, Y g:i A') }}</p>
+            <p class="eyebrow">{{ $sale->service_job_id ? 'SERVICE ORDER' : 'POINT OF SALE' }}</p>
+            <h1>{{ $sale->service_job_id ? 'Sales order' : 'Sale receipt' }}</h1>
+            <p>{{ $sale->sale_number }} · {{ ($sale->completed_at ?? $sale->created_at)?->format('M j, Y g:i A') }}</p>
         </div>
         <div class="page-heading-actions">
-            <button class="button button-secondary" type="button" onclick="window.print()">Print receipt</button>
-            <a class="button button-primary" href="{{ route('sales.create') }}">＋ New sale</a>
+            @if ($sale->serviceJob && auth()->user()->hasPermission('services.view'))
+                <a class="button button-secondary" href="{{ route('services.show', $sale->serviceJob) }}">View service job</a>
+            @endif
+            <button class="button button-secondary" type="button" onclick="window.print()">Print</button>
+            @if (auth()->user()->hasPermission('sales.create'))
+                <a class="button button-primary" href="{{ route('sales.create') }}">＋ New sale</a>
+            @endif
         </div>
     </section>
 
     @if (session('status'))
         <div class="notice notice-success no-print" role="status">{{ session('status') }}</div>
+    @endif
+    @if ($errors->any())
+        <div class="notice notice-error no-print" role="alert">{{ $errors->first() }}</div>
     @endif
 
     <section class="panel receipt-panel">
@@ -28,14 +36,14 @@
             @if ($companyProfile['contact_phone'] !== '' || $companyProfile['contact_email'] !== '')
                 <p class="receipt-business-details">{{ $companyProfile['contact_phone'] }}@if ($companyProfile['contact_phone'] !== '' && $companyProfile['contact_email'] !== '') · @endif{{ $companyProfile['contact_email'] }}</p>
             @endif
-            <h2>Sales receipt</h2>
+            <h2>{{ $sale->service_job_id ? 'Sales order / receipt' : 'Sales receipt' }}</h2>
             <p>{{ $sale->sale_number }}</p>
         </div>
         <div class="receipt-meta">
             <div><span>Customer</span><strong>{{ $sale->customer?->name ?? 'Walk-in customer' }}</strong></div>
             <div><span>Cashier</span><strong>{{ $sale->cashier->name }}</strong></div>
-            <div><span>Date</span><strong>{{ $sale->completed_at?->format('M j, Y g:i A') }}</strong></div>
-            <div><span>Payment</span><strong>{{ str($sale->payments->first()?->method ?? 'unpaid')->replace('_', ' ')->title() }}</strong></div>
+            <div><span>Date</span><strong>{{ ($sale->completed_at ?? $sale->created_at)?->format('M j, Y g:i A') }}</strong></div>
+            <div><span>Payment status</span><strong>{{ str($sale->payment_status)->replace('_', ' ')->title() }}</strong></div>
         </div>
         <div class="table-scroll">
             <table class="data-table">
@@ -55,13 +63,115 @@
         <div class="receipt-totals">
             <div><span>{{ (float) $sale->tax_amount > 0 ? 'VATable sales (excl. VAT)' : 'Subtotal' }}</span><strong>₱{{ number_format((float) $sale->subtotal, 2) }}</strong></div>
             <div><span>{{ (float) $sale->tax_amount > 0 ? 'VAT (12% included)' : 'Tax' }}</span><strong>₱{{ number_format((float) $sale->tax_amount, 2) }}</strong></div>
-            <div class="receipt-total"><span>{{ (float) $sale->tax_amount > 0 ? 'Total (VAT inclusive)' : 'Total' }}</span><strong>₱{{ number_format((float) $sale->total, 2) }}</strong></div>
+            <div class="receipt-total"><span>{{ (float) $sale->tax_amount > 0 ? 'Total (VAT inclusive)' : 'Total payable' }}</span><strong>₱{{ number_format((float) $sale->total, 2) }}</strong></div>
+            <div><span>Paid</span><strong>₱{{ number_format($amountPaid, 2) }}</strong></div>
+            <div><span>Remaining balance</span><strong>₱{{ number_format($balanceDue, 2) }}</strong></div>
             <div><span>Tendered</span><strong>₱{{ number_format((float) $sale->tendered_amount, 2) }}</strong></div>
             <div><span>Change</span><strong>₱{{ number_format((float) $sale->change_amount, 2) }}</strong></div>
         </div>
+        @if ($sale->payments->isNotEmpty())
+            <div class="table-scroll">
+                <table class="data-table">
+                    <thead><tr><th>Payment</th><th>Received</th><th>Tendered</th><th>Change</th><th>Reference</th><th>Received by</th><th>Date</th></tr></thead>
+                    <tbody>
+                        @foreach ($sale->payments as $payment)
+                            <tr>
+                                <td>{{ str($payment->method)->replace('_', ' ')->title() }} · ₱{{ number_format((float) $payment->amount, 2) }}</td>
+                                <td>{{ str($payment->status)->title() }}</td>
+                                <td>₱{{ number_format((float) $payment->tendered_amount, 2) }}</td>
+                                <td>₱{{ number_format((float) $payment->change_amount, 2) }}</td>
+                                <td>{{ $payment->reference_number ?? '—' }}</td>
+                                <td>{{ $payment->receivedBy?->name ?? '—' }}</td>
+                                <td>{{ $payment->paid_at?->format('M j, Y g:i A') ?? '—' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
         @if ((float) $sale->tax_amount > 0)
             <p class="receipt-business-details">Item prices include 12% VAT.</p>
         @endif
         <p class="receipt-footer">{{ $companyProfile['receipt_footer'] }}</p>
     </section>
+
+    @if ($sale->service_job_id !== null
+        && $balanceDue > 0
+        && $sale->status === 'pending_payment'
+        && auth()->user()->hasPermission('sales.create'))
+        <section class="panel service-history-panel no-print">
+            <h2>Record customer payment</h2>
+            <p>Total payable ₱{{ number_format((float) $sale->total, 2) }} · Remaining ₱{{ number_format($balanceDue, 2) }}</p>
+            <form method="POST" action="{{ route('sales.payments.store', $sale) }}" class="service-action-form">
+                @csrf
+                <input type="hidden" name="idempotency_key" value="{{ $paymentToken }}">
+                <label class="form-field">
+                    <span>Payment method</span>
+                    <select name="payment_method" id="order-payment-method" required>
+                        @foreach (['cash' => 'Cash', 'card' => 'Card', 'bank_transfer' => 'Bank transfer', 'mobile_wallet' => 'Mobile wallet'] as $value => $label)
+                            <option value="{{ $value }}" @selected(old('payment_method', 'cash') === $value)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="form-field" id="order-reference-field" @if (old('payment_method', 'cash') === 'cash') hidden @endif>
+                    <span>Payment reference</span>
+                    <input type="text" name="reference_number" value="{{ old('reference_number') }}" maxlength="120">
+                </label>
+                <label class="form-field">
+                    <span>Amount tendered</span>
+                    <input type="number" name="amount_tendered" id="order-amount-tendered" min="0.01" max="999999999999.99" step="0.01" value="{{ old('amount_tendered', number_format($balanceDue, 2, '.', '')) }}" required>
+                </label>
+                <div class="pos-total-line"><span>Change</span><strong id="order-payment-change">₱0.00</strong></div>
+                <div class="pos-total-line"><span>Balance after payment</span><strong id="order-payment-balance">₱{{ number_format($balanceDue, 2) }}</strong></div>
+                <button class="button button-primary" type="submit">Record payment</button>
+            </form>
+        </section>
+    @endif
+
+    <script>
+        const orderPaymentMethod = document.querySelector('#order-payment-method');
+        const orderReferenceField = document.querySelector('#order-reference-field');
+        const orderAmountTendered = document.querySelector('#order-amount-tendered');
+        const orderPaymentChange = document.querySelector('#order-payment-change');
+        const orderPaymentBalance = document.querySelector('#order-payment-balance');
+        const orderBalanceDueCents = {{ (int) round($balanceDue * 100) }};
+
+        if (orderPaymentMethod && orderReferenceField) {
+            const updateOrderReference = () => {
+                const requiresReference = orderPaymentMethod.value !== 'cash';
+                orderReferenceField.hidden = !requiresReference;
+                orderReferenceField.querySelector('input').required = requiresReference;
+                if (requiresReference) {
+                    orderAmountTendered.max = (orderBalanceDueCents / 100).toFixed(2);
+                } else {
+                    orderAmountTendered.removeAttribute('max');
+                }
+            };
+
+            orderPaymentMethod.addEventListener('change', updateOrderReference);
+            updateOrderReference();
+        }
+
+        if (orderPaymentMethod && orderAmountTendered && orderPaymentChange && orderPaymentBalance) {
+            const updateOrderPaymentPreview = () => {
+                const tenderedCents = Math.max(0, Math.round(Number(orderAmountTendered.value || 0) * 100));
+                const appliedCents = Math.min(tenderedCents, orderBalanceDueCents);
+                const changeCents = orderPaymentMethod.value === 'cash'
+                    ? Math.max(0, tenderedCents - orderBalanceDueCents)
+                    : 0;
+                const remainingCents = Math.max(0, orderBalanceDueCents - appliedCents);
+                const formatMoney = (cents) => '₱' + (cents / 100).toLocaleString('en-PH', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                });
+
+                orderPaymentChange.textContent = formatMoney(changeCents);
+                orderPaymentBalance.textContent = formatMoney(remainingCents);
+            };
+
+            orderAmountTendered.addEventListener('input', updateOrderPaymentPreview);
+            orderPaymentMethod.addEventListener('change', updateOrderPaymentPreview);
+            updateOrderPaymentPreview();
+        }
+    </script>
 @endsection
