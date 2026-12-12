@@ -137,19 +137,21 @@ class DashboardController extends Controller
                 ->whereColumn('stock_on_hand', '<=', 'reorder_level')
                 ->orderBy('stock_on_hand')
                 ->limit(5)
-                ->get(),
+                ->get(['id', 'name', 'sku', 'stock_on_hand']),
             'lowStockCount' => (int) $stats->low_stock_count,
             'activeEmployees' => (int) $stats->active_employees,
             'customerCount' => (int) $stats->customer_count,
             'openJobs' => (int) $stats->open_jobs,
             'recentJobs' => ServiceJob::query()
-                ->with('customer')
+                ->select(['id', 'customer_id', 'job_number', 'device_brand', 'device_model', 'status', 'created_at'])
+                ->with('customer:id,name')
                 ->whereNotIn('status', ['released', 'cancelled'])
                 ->latest()
                 ->limit(5)
                 ->get(),
             'recentActivity' => ActivityLog::query()
-                ->with('user')
+                ->select(['id', 'user_id', 'action', 'created_at'])
+                ->with('user:id,name')
                 ->latest()
                 ->limit(5)
                 ->get(),

@@ -30,20 +30,20 @@
         </form>
     </section>
 
-    <section class="sales-report-summary" aria-label="Sales summary">
+    <section class="sales-report-summary" aria-label="Sales summary" data-sales-report-refresh-url="{{ route('reports.sales.data', ['from' => $from, 'to' => $to]) }}">
         <article>
             <span class="sales-report-stat-label">COMPLETED SALES</span>
-            <strong>{{ number_format($saleCount) }}</strong>
+            <strong data-report-field="sale-count">{{ number_format($saleCount) }}</strong>
             <small>For the selected period</small>
         </article>
         <article>
             <span class="sales-report-stat-label">SALES TOTAL</span>
-            <strong>₱{{ number_format((float) $salesTotal, 2) }}</strong>
+            <strong data-report-field="sales-total">₱{{ number_format((float) $salesTotal, 2) }}</strong>
             <small>Completed transactions only</small>
         </article>
         <article>
             <span class="sales-report-stat-label">AVERAGE SALE</span>
-            <strong>₱{{ number_format((float) $averageSale, 2) }}</strong>
+            <strong data-report-field="average-sale">₱{{ number_format((float) $averageSale, 2) }}</strong>
             <small>Per completed transaction</small>
         </article>
     </section>
@@ -56,12 +56,12 @@
                     <h2>Daily sales</h2>
                     <p>{{ \Carbon\CarbonImmutable::parse($from)->format('M j, Y') }} – {{ \Carbon\CarbonImmutable::parse($to)->format('M j, Y') }}</p>
                 </div>
-                <span class="sales-report-range">{{ number_format($dailySales->count()) }} days</span>
+                <span class="sales-report-range" data-report-field="daily-sales-count">{{ number_format($dailySales->count()) }} days</span>
             </div>
             <div class="table-scroll">
                 <table class="data-table sales-report-table">
                     <thead><tr><th>Date</th><th>Completed sales</th><th>Sales total</th></tr></thead>
-                    <tbody>
+                    <tbody data-report-rows="daily-sales">
                         @forelse ($dailySales as $day)
                             <tr>
                                 <td>{{ \Carbon\CarbonImmutable::parse($day->sale_date)->format('M j, Y') }}</td>
@@ -83,12 +83,12 @@
                     <h2>Payments by method</h2>
                     <p>Completed payments attached to sales in this period.</p>
                 </div>
-                <span class="sales-report-range">{{ number_format($paymentBreakdown->sum('payment_count')) }} payments</span>
+                <span class="sales-report-range" data-report-field="payment-count">{{ number_format($paymentBreakdown->sum('payment_count')) }} payments</span>
             </div>
             <div class="table-scroll">
                 <table class="data-table sales-report-table">
                     <thead><tr><th>Method</th><th>Payments</th><th>Amount</th></tr></thead>
-                    <tbody>
+                    <tbody data-report-rows="payments">
                         @forelse ($paymentBreakdown as $payment)
                             <tr>
                                 <td>{{ str($payment->method)->replace('_', ' ')->title() }}</td>
@@ -110,12 +110,12 @@
                     <h2>Top products sold</h2>
                     <p>Ranked by quantity from completed product sales.</p>
                 </div>
-                <span class="sales-report-range">Top {{ number_format($topProducts->count()) }}</span>
+                <span class="sales-report-range" data-report-field="top-product-count">Top {{ number_format($topProducts->count()) }}</span>
             </div>
             <div class="table-scroll">
                 <table class="data-table sales-report-table">
                     <thead><tr><th>Product</th><th>Quantity sold</th><th>Sales total</th></tr></thead>
-                    <tbody>
+                    <tbody data-report-rows="top-products">
                         @forelse ($topProducts as $product)
                             <tr>
                                 <td><strong>{{ $product->description }}</strong></td>
@@ -130,4 +130,108 @@
             </div>
         </section>
     </div>
+
+    <script>
+        const salesReportSummary = document.querySelector('[data-sales-report-refresh-url]');
+        const salesReportUrl = salesReportSummary.dataset.salesReportRefreshUrl;
+        const reportAmount = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const reportQuantity = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+        const reportCount = new Intl.NumberFormat('en-PH');
+        const reportDate = new Intl.DateTimeFormat('en-PH', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC',
+        });
+
+        const reportMoney = (value) => `₱${reportAmount.format(Number(value))}`;
+        const reportCells = (rows, selector, emptyMessage, columns, strongColumns = []) => {
+            const body = document.querySelector(selector);
+            const fragment = document.createDocumentFragment();
+
+            if (rows.length === 0) {
+                const row = document.createElement('tr');
+                const cell = document.createElement('td');
+                cell.className = 'table-empty';
+                cell.colSpan = columns.length;
+                cell.textContent = emptyMessage;
+                row.append(cell);
+                fragment.append(row);
+                body.replaceChildren(fragment);
+
+                return;
+            }
+
+            rows.forEach((item) => {
+                const row = document.createElement('tr');
+                columns(item).forEach((value, index) => {
+                    const cell = document.createElement('td');
+                    if (strongColumns.includes(index)) {
+                        const strong = document.createElement('strong');
+                        strong.textContent = value;
+                        cell.append(strong);
+                    } else {
+                        cell.textContent = value;
+                    }
+                    row.append(cell);
+                });
+                fragment.append(row);
+            });
+            body.replaceChildren(fragment);
+        };
+
+        let salesReportRequestActive = false;
+        const refreshSalesReport = async () => {
+            if (document.visibilityState !== 'visible' || salesReportRequestActive) {
+                return;
+            }
+
+            salesReportRequestActive = true;
+            try {
+                const response = await fetch(salesReportUrl, {
+                    headers: { Accept: 'application/json' },
+                    cache: 'no-store',
+                    credentials: 'same-origin',
+                });
+                if (!response.ok) {
+                    throw new Error(`Sales report refresh failed with HTTP ${response.status}.`);
+                }
+
+                const data = await response.json();
+                document.querySelector('[data-report-field="sale-count"]').textContent = reportCount.format(data.saleCount);
+                document.querySelector('[data-report-field="sales-total"]').textContent = reportMoney(data.salesTotal);
+                document.querySelector('[data-report-field="average-sale"]').textContent = reportMoney(data.averageSale);
+                document.querySelector('[data-report-field="daily-sales-count"]').textContent = `${reportCount.format(data.dailySales.length)} days`;
+                document.querySelector('[data-report-field="payment-count"]').textContent = `${reportCount.format(data.paymentBreakdown.reduce((total, payment) => total + payment.payment_count, 0))} payments`;
+                document.querySelector('[data-report-field="top-product-count"]').textContent = `Top ${reportCount.format(data.topProducts.length)}`;
+
+                reportCells(data.dailySales, '[data-report-rows="daily-sales"]', 'No completed sales for this period.', (day) => [
+                    reportDate.format(new Date(`${day.sale_date}T00:00:00Z`)),
+                    reportCount.format(day.sale_count),
+                    reportMoney(day.sales_total),
+                ], [2]);
+                reportCells(data.paymentBreakdown, '[data-report-rows="payments"]', 'No completed payments for this period.', (payment) => [
+                    payment.method.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+                    reportCount.format(payment.payment_count),
+                    reportMoney(payment.payment_total),
+                ], [2]);
+                reportCells(data.topProducts, '[data-report-rows="top-products"]', 'No product sales for this period.', (product) => [
+                    product.description,
+                    reportQuantity.format(product.quantity_sold),
+                    reportMoney(product.sales_total),
+                ], [0, 2]);
+            } catch (error) {
+                console.error('Unable to refresh the sales report.', error);
+            } finally {
+                salesReportRequestActive = false;
+            }
+        };
+
+        window.setInterval(refreshSalesReport, 10000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                refreshSalesReport();
+            }
+        });
+    </script>
 @endsection

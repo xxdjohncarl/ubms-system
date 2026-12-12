@@ -103,6 +103,7 @@ a, button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .notice-title { font-weight: 800; }
 .notice-success { color: #087449; background: #eaf8f1; }
 .notice-error { color: #a22e3a; background: #fff0f1; }
+.notice-info { color: #1854a2; background: #eff6ff; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .app-page { min-height: 100vh; background: var(--canvas); }
@@ -119,6 +120,28 @@ a, button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .side-link.is-disabled small { margin-left: auto; color: #7389aa; font-size: 9px; }
 .nav-icon { width: 18px; color: #abcaff; text-align: center; font-size: 17px; }
 .side-link.is-active .nav-icon { color: white; }
+.finance-nav-group > summary { list-style: none; cursor: pointer; }
+.finance-nav-group > summary::-webkit-details-marker { display: none; }
+.finance-nav-chevron { margin-left: auto; transition: transform .18s ease; }
+.finance-nav-group[open] .finance-nav-chevron { transform: rotate(180deg); }
+.finance-subnav { display: flex; flex-direction: column; gap: 3px; padding: 3px 0 4px 29px; }
+.side-sublink { min-height: 36px; display: flex; align-items: center; padding: 0 10px; color: #c9d6e9; border-radius: 8px; font-size: 11px; font-weight: 550; line-height: 1.25; }
+.side-sublink:hover, .side-sublink.is-active { color: #fff; background: rgba(22,117,239,.23); }
+.finance-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.finance-summary-grid > article { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 13px 15px; border: 1px solid #e6ecf4; border-radius: 11px; background: #fff; }
+.finance-summary-grid > article > span { color: #7f8da3; font-size: 10px; }
+.finance-summary-grid > article > strong { color: #183253; font-size: 19px; line-height: 1.25; }
+.finance-summary-grid > article > small { color: #7c8aa0; font-size: 10px; line-height: 1.4; }
+.finance-period-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.finance-period-fields > label { display: flex; align-items: center; gap: 7px; color: #66758d; font-size: 10px; white-space: nowrap; }
+.finance-period-fields input[type=date] { min-height: 39px; padding: 0 9px; border: 1px solid #e1e8f1; border-radius: 8px; color: #3a4b64; background: #fff; font-size: 11px; }
+.finance-transactions-heading { margin: 0; padding: 16px 18px; }
+.finance-transactions-heading p { margin: 5px 0 0; color: #718096; font-size: 11px; }
+.finance-coming-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.finance-coming-card { display: flex; flex-direction: column; gap: 6px; }
+.finance-coming-card strong { color: #183253; font-size: 17px; }
+.finance-coming-card p, .finance-cashflow-panel p { margin: 0; color: #718096; font-size: 11px; line-height: 1.55; }
+.finance-cashflow-panel { margin-top: 14px; }
 .sidebar-bottom { margin-top: auto; }
 .account-chip { display: flex; align-items: center; gap: 9px; margin: 0 2px 12px; padding: 12px 9px; border: 1px solid rgba(168,196,238,.15); border-radius: 11px; background: rgba(255,255,255,.055); }
 .avatar { width: 34px; height: 34px; display: grid; flex: 0 0 auto; place-items: center; color: #0758d6; border-radius: 50%; background: #e0edff; font-weight: 800; font-size: 13px; }
@@ -496,6 +519,11 @@ a.count-pill:hover { border-color: #c6dcfb; background: #e5f1ff; }
     .inventory-stats { gap: 7px; }
     .inventory-stats > div { padding: 11px; }
     .inventory-stats strong { font-size: 16px; }
+    .finance-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .finance-summary-grid > article { padding: 11px; }
+    .finance-summary-grid > article > strong { font-size: 16px; }
+    .finance-coming-grid { grid-template-columns: 1fr; gap: 9px; }
+    .finance-transactions-heading { align-items: flex-start; }
     .page-heading { align-items: flex-start; }
     .page-heading .button { min-height: 38px; padding: 0 11px; font-size: 10px; white-space: nowrap; }
     .form-grid { grid-template-columns: 1fr; }

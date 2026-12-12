@@ -6,6 +6,13 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\ForgotPasswordLinkController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Finance\ExpenseController;
+use App\Http\Controllers\Finance\OverviewController as FinanceOverviewController;
+use App\Http\Controllers\Finance\PaymentController as FinancePaymentController;
+use App\Http\Controllers\Finance\PurchasesController as FinancePurchasesController;
+use App\Http\Controllers\Finance\RefundController as FinanceRefundController;
+use App\Http\Controllers\Finance\ReportController as FinanceReportController;
+use App\Http\Controllers\Finance\SalesRevenueController;
 use App\Http\Controllers\Hr\AttendanceController;
 use App\Http\Controllers\Hr\EmployeeController;
 use App\Http\Controllers\Hr\LeaveConfigurationController;
@@ -67,6 +74,32 @@ Route::middleware(['auth', 'permission:settings.manage'])
 Route::get('/reports/sales', [SalesReportController::class, 'index'])
     ->middleware(['auth', 'permission:reports.view'])
     ->name('reports.sales');
+
+Route::get('/reports/sales/data', [SalesReportController::class, 'data'])
+    ->middleware(['auth', 'permission:reports.view'])
+    ->name('reports.sales.data');
+
+Route::middleware(['auth', 'permission:finance.view'])
+    ->prefix('/finance')
+    ->name('finance.')
+    ->group(function (): void {
+        Route::get('/', [FinanceOverviewController::class, 'index'])->name('overview');
+        Route::get('/overview/data', [FinanceOverviewController::class, 'data'])->name('overview.data');
+        Route::get('/sales-revenue', [SalesRevenueController::class, 'index'])->name('sales-revenue');
+        Route::get('/purchases-payables', [FinancePurchasesController::class, 'index'])->name('purchases-payables');
+        Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses');
+        Route::get('/refunds', [FinanceRefundController::class, 'index'])->name('refunds');
+        Route::get('/payments', [FinancePaymentController::class, 'index'])->name('payments');
+        Route::get('/reports', [FinanceReportController::class, 'index'])->name('reports');
+
+        Route::middleware('permission:finance.manage')->group(function (): void {
+            Route::get('/expenses/create', [ExpenseController::class, 'create'])->name('expenses.create');
+            Route::post('/expenses', [ExpenseController::class, 'store'])->name('expenses.store');
+            Route::get('/expenses/{expense}/edit', [ExpenseController::class, 'edit'])->name('expenses.edit');
+            Route::put('/expenses/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
+            Route::delete('/expenses/{expense}', [ExpenseController::class, 'destroy'])->name('expenses.destroy');
+        });
+    });
 
 Route::middleware(['auth', 'permission:inventory.view'])
     ->prefix('/inventory/products')

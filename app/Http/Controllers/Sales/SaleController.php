@@ -30,7 +30,8 @@ class SaleController extends Controller
         $search = trim($filters['search'] ?? '');
 
         $sales = Sale::query()
-            ->with(['customer', 'cashier'])
+            ->select(['id', 'sale_number', 'customer_id', 'cashier_id', 'payment_status', 'total', 'status', 'completed_at'])
+            ->with(['customer:id,name', 'cashier:id,name'])
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('sale_number', 'like', '%'.$search.'%')

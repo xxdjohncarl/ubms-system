@@ -6,35 +6,105 @@ use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\Sale;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Illuminate\View\View;
+use RuntimeException;
 
 class SalesReportController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request): Response
+    {
+        return response()
+            ->view('reports.sales.index', $this->reportData($request))
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function data(Request $request): JsonResponse
+    {
+        $report = $this->reportData($request);
+
+        return response()->json([
+            'saleCount' => $report['saleCount'],
+            'salesTotal' => $report['salesTotal'],
+            'averageSale' => $report['averageSale'],
+            'dailySales' => $report['dailySales']->map(fn (object $day): array => [
+                'sale_date' => $day->sale_date,
+                'sale_count' => (int) $day->sale_count,
+                'sales_total' => (float) $day->sales_total,
+            ])->values(),
+            'paymentBreakdown' => $report['paymentBreakdown']->map(fn (object $payment): array => [
+                'method' => $payment->method,
+                'payment_count' => (int) $payment->payment_count,
+                'payment_total' => (float) $payment->payment_total,
+            ])->values(),
+            'topProducts' => $report['topProducts']->map(fn (object $product): array => [
+                'description' => $product->description,
+                'quantity_sold' => (float) $product->quantity_sold,
+                'sales_total' => (float) $product->sales_total,
+            ])->values(),
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * @return array{
+     *     from: string,
+     *     to: string,
+     *     saleCount: int,
+     *     salesTotal: float,
+     *     averageSale: float,
+     *     dailySales: Collection<int, object>,
+     *     paymentBreakdown: Collection<int, object>,
+     *     topProducts: Collection<int, object>
+     * }
+     */
+    private function reportData(Request $request): array
     {
         $validated = $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
         ]);
-        $from = CarbonImmutable::parse($validated['from'] ?? now()->startOfMonth()->toDateString())->startOfDay();
-        $to = CarbonImmutable::parse($validated['to'] ?? now()->toDateString())->endOfDay();
+        $businessTimezone = (string) config('app.business_timezone');
+        $today = now($businessTimezone)->toDateString();
+        $fromDate = $validated['from'] ?? now($businessTimezone)->startOfMonth()->toDateString();
+        $toDate = $validated['to'] ?? $today;
+        $fromLocal = CarbonImmutable::parse($fromDate, $businessTimezone)->startOfDay();
+        $toLocal = CarbonImmutable::parse($toDate, $businessTimezone)->endOfDay();
 
-        if ($from->greaterThan($to)) {
+        if ($fromLocal->greaterThan($toLocal)) {
             throw ValidationException::withMessages([
                 'from' => 'The start date must be on or before the end date.',
             ]);
         }
+
+        $from = $fromLocal->utc();
+        $to = $toLocal->utc();
+        $timezoneOffset = $fromLocal->format('P');
+        $timezoneOffsetMinutes = $fromLocal->utcOffset();
+        $driver = DB::connection()->getDriverName();
+        $localDateExpression = match ($driver) {
+            'pgsql' => "CAST((completed_at AT TIME ZONE 'UTC' AT TIME ZONE ?) AS DATE)",
+            'sqlite' => 'DATE(completed_at, ?)',
+            'mysql', 'mariadb' => "DATE(CONVERT_TZ(completed_at, '+00:00', ?))",
+            'sqlsrv' => 'CAST(DATEADD(MINUTE, ?, completed_at) AS DATE)',
+            default => throw new RuntimeException("Sales reporting does not support database driver [{$driver}]."),
+        };
+        $localDateBindings = match ($driver) {
+            'pgsql' => [$businessTimezone],
+            'sqlsrv' => [$timezoneOffsetMinutes],
+            default => [$timezoneOffset],
+        };
 
         $sales = Sale::query()
             ->where('status', 'completed')
             ->whereBetween('completed_at', [$from, $to]);
 
         $dailySales = (clone $sales)
-            ->selectRaw('DATE(completed_at) as sale_date, COUNT(*) as sale_count, SUM(total) as sales_total')
-            ->groupByRaw('DATE(completed_at)')
+            ->selectRaw("{$localDateExpression} as sale_date, COUNT(*) as sale_count, SUM(total) as sales_total", $localDateBindings)
+            ->groupByRaw($localDateExpression, $localDateBindings)
             ->orderBy('sale_date')
             ->get();
         $salesSummary = (clone $sales)
@@ -67,15 +137,15 @@ class SalesReportController extends Controller
             ->limit(10)
             ->get();
 
-        return view('reports.sales.index', [
-            'from' => $from->toDateString(),
-            'to' => $to->toDateString(),
+        return [
+            'from' => $fromDate,
+            'to' => $toDate,
             'saleCount' => (int) $salesSummary->sale_count,
             'salesTotal' => (float) $salesSummary->sales_total,
             'averageSale' => (float) $salesSummary->average_sale,
             'dailySales' => $dailySales,
             'paymentBreakdown' => $paymentBreakdown,
             'topProducts' => $topProducts,
-        ]);
+        ];
     }
 }

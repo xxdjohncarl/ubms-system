@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Http\Controllers\Finance;
+
+use App\Http\Controllers\Controller;
+use App\Models\Expense;
+use App\Models\Payment;
+use App\Models\PurchaseOrder;
+use App\Models\Sale;
+use App\Services\Finance\FinanceSummaryService;
+use App\Support\FinancePeriod;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
+
+class OverviewController extends Controller
+{
+    public function index(Request $request, FinanceSummaryService $summaryService): Response
+    {
+        $period = $this->period($request);
+
+        return response()
+            ->view('finance.overview', [
+                'period' => $period,
+                'summary' => $summaryService->summarize($period),
+                'transactions' => $this->recentTransactions($period),
+            ])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function data(Request $request, FinanceSummaryService $summaryService): JsonResponse
+    {
+        $period = $this->period($request);
+
+        return response()->json($summaryService->summarize($period))
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    private function period(Request $request): FinancePeriod
+    {
+        return FinancePeriod::resolve(
+            $request->validate(FinancePeriod::validationRules()),
+            (string) config('app.business_timezone'),
+        );
+    }
+
+    /**
+     * @return Collection<int, array{
+     *     type: string,
+     *     reference: string,
+     *     description: string,
+     *     date: CarbonImmutable,
+     *     amount: float,
+     *     status: string
+     * }>
+     */
+    private function recentTransactions(FinancePeriod $period): Collection
+    {
+        $timezone = (string) config('app.business_timezone');
+        $transactions = collect();
+
+        $sales = Sale::query()
+            ->select(['id', 'sale_number', 'customer_id', 'total', 'status', 'completed_at'])
+            ->with('customer:id,name')
+            ->where('status', 'completed')
+            ->whereBetween('completed_at', [$period->fromUtc(), $period->toUtc()])
+            ->latest('completed_at')
+            ->limit(10)
+            ->get()
+            ->map(fn (Sale $sale): array => [
+                'type' => 'Sale',
+                'reference' => $sale->sale_number,
+                'description' => $sale->customer?->name ?? 'Walk-in customer',
+                'date' => CarbonImmutable::parse($sale->completed_at)->setTimezone($timezone),
+                'amount' => (float) $sale->total,
+                'status' => $sale->status,
+            ]);
+
+        $purchases = PurchaseOrder::query()
+            ->select(['id', 'order_number', 'supplier_id', 'total', 'status', 'ordered_at'])
+            ->with('supplier:id,name')
+            ->whereIn('status', ['ordered', 'partially_received', 'received'])
+            ->where('ordered_at', '>=', $period->from->toDateString())
+            ->where('ordered_at', '<', $period->to->addDay()->toDateString())
+            ->latest('ordered_at')
+            ->limit(10)
+            ->get()
+            ->map(fn (PurchaseOrder $purchase): array => [
+                'type' => 'Purchase order',
+                'reference' => $purchase->order_number,
+                'description' => $purchase->supplier->name,
+                'date' => CarbonImmutable::parse($purchase->ordered_at, $timezone)->startOfDay(),
+                'amount' => (float) $purchase->total,
+                'status' => $purchase->status,
+            ]);
+
+        $expenses = Expense::query()
+            ->where('status', 'approved')
+            ->where('incurred_on', '>=', $period->from->toDateString())
+            ->where('incurred_on', '<', $period->to->addDay()->toDateString())
+            ->latest('incurred_on')
+            ->limit(10)
+            ->get(['id', 'expense_number', 'category', 'amount', 'status', 'incurred_on'])
+            ->map(fn (Expense $expense): array => [
+                'type' => 'Expense',
+                'reference' => $expense->expense_number,
+                'description' => $expense->category,
+                'date' => CarbonImmutable::parse($expense->incurred_on, $timezone)->startOfDay(),
+                'amount' => (float) $expense->amount,
+                'status' => $expense->status,
+            ]);
+
+        $payments = Payment::query()
+            ->select(['id', 'sale_id', 'method', 'amount', 'status', 'paid_at'])
+            ->with(['sale:id,sale_number,customer_id', 'sale.customer:id,name'])
+            ->where('status', 'completed')
+            ->whereBetween('paid_at', [$period->fromUtc(), $period->toUtc()])
+            ->whereHas('sale', fn (Builder $sales): Builder => $sales->where('status', 'completed'))
+            ->latest('paid_at')
+            ->limit(10)
+            ->get()
+            ->map(fn (Payment $payment): array => [
+                'type' => 'Customer payment',
+                'reference' => $payment->sale->sale_number,
+                'description' => str($payment->method)->replace('_', ' ')->title().' · '.($payment->sale->customer?->name ?? 'Walk-in customer'),
+                'date' => CarbonImmutable::parse($payment->paid_at)->setTimezone($timezone),
+                'amount' => (float) $payment->amount,
+                'status' => $payment->status,
+            ]);
+
+        return $transactions
+            ->concat($sales)
+            ->concat($purchases)
+            ->concat($expenses)
+            ->concat($payments)
+            ->sortByDesc(fn (array $transaction): int => $transaction['date']->getTimestamp())
+            ->take(12)
+            ->values();
+    }
+}

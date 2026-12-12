@@ -49,6 +49,22 @@
                 @if (auth()->user()->hasPermission('reports.view'))
                     <a class="side-link {{ request()->routeIs('reports.*') ? 'is-active' : '' }}" href="{{ route('reports.sales') }}" @if (request()->routeIs('reports.*')) aria-current="page" @endif><span class="nav-icon">▤</span>Sales report</a>
                 @endif
+                @if (auth()->user()->hasPermission('finance.view'))
+                    <details class="finance-nav-group" @if (request()->routeIs('finance.*')) open @endif>
+                        <summary class="side-link {{ request()->routeIs('finance.*') ? 'is-active' : '' }}">
+                            <span class="nav-icon">₱</span>Finance<span class="finance-nav-chevron" aria-hidden="true">⌄</span>
+                        </summary>
+                        <div class="finance-subnav">
+                            <a class="side-sublink {{ request()->routeIs('finance.overview') ? 'is-active' : '' }}" href="{{ route('finance.overview') }}" @if (request()->routeIs('finance.overview')) aria-current="page" @endif>Overview</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.sales-revenue') ? 'is-active' : '' }}" href="{{ route('finance.sales-revenue') }}" @if (request()->routeIs('finance.sales-revenue')) aria-current="page" @endif>Sales Revenue</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.purchases-payables') ? 'is-active' : '' }}" href="{{ route('finance.purchases-payables') }}" @if (request()->routeIs('finance.purchases-payables')) aria-current="page" @endif>Purchases &amp; Supplier Payables</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.expenses*') ? 'is-active' : '' }}" href="{{ route('finance.expenses') }}" @if (request()->routeIs('finance.expenses*')) aria-current="page" @endif>Expenses</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.refunds') ? 'is-active' : '' }}" href="{{ route('finance.refunds') }}" @if (request()->routeIs('finance.refunds')) aria-current="page" @endif>Refunds</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.payments') ? 'is-active' : '' }}" href="{{ route('finance.payments') }}" @if (request()->routeIs('finance.payments')) aria-current="page" @endif>Payments</a>
+                            <a class="side-sublink {{ request()->routeIs('finance.reports') ? 'is-active' : '' }}" href="{{ route('finance.reports') }}" @if (request()->routeIs('finance.reports')) aria-current="page" @endif>Reports</a>
+                        </div>
+                    </details>
+                @endif
                 @if (auth()->user()->hasPermission('users.manage'))
                     <a class="side-link {{ request()->routeIs('admin.users.*') ? 'is-active' : '' }}" href="{{ route('admin.users.index') }}" @if (request()->routeIs('admin.users.*')) aria-current="page" @endif><span class="nav-icon">♙</span>User administration</a>
                 @endif

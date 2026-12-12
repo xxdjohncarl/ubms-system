@@ -40,6 +40,8 @@ class RolePermissionSeeder extends Seeder
             'payroll.manage' => ['payroll', 'Manage payroll'],
             'reports.view' => ['reports', 'View and export reports'],
             'analytics.view' => ['analytics', 'View analytics'],
+            'finance.view' => ['finance', 'View finance records and reports'],
+            'finance.manage' => ['finance', 'Manage finance expenses'],
             'settings.manage' => ['settings', 'Manage system settings'],
             'users.manage' => ['users', 'Manage user accounts and roles'],
             'activity_logs.view' => ['activity_logs', 'View audit logs'],
