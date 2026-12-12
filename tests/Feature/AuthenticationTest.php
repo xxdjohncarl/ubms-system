@@ -19,6 +19,21 @@ class AuthenticationTest extends TestCase
         $this->get(route('dashboard'))->assertRedirect(route('login'));
     }
 
+    public function test_guest_and_authenticated_layouts_use_the_current_stylesheet_version(): void
+    {
+        $stylesheetUrl = asset('css/ubms.css').'?v='.filemtime(public_path('css/ubms.css'));
+
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertSee('href="'.$stylesheetUrl.'"', false);
+
+        $user = $this->userWithDashboardPermission();
+
+        $this->actingAs($user)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('href="'.$stylesheetUrl.'"', false);
+    }
+
     public function test_active_user_can_sign_in_and_sign_out(): void
     {
         $user = $this->userWithDashboardPermission();

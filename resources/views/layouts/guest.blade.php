@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Sign in') · {{ config('app.name') }}</title>
-    <link rel="stylesheet" href="{{ asset('css/ubms.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/ubms.css').'?v='.filemtime(public_path('css/ubms.css')) }}">
 </head>
 <body class="auth-page">
     <main class="auth-shell">
