@@ -3,6 +3,7 @@
 @section('title', 'Finance overview')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE</p>
@@ -44,22 +45,22 @@
         </article>
         <article>
             <span>Refunds</span>
-            <strong>Coming soon</strong>
+            <strong class="finance-pending-value">Coming soon</strong>
             <small>Refund records are not yet tracked.</small>
         </article>
         <article>
             <span>Cash balance</span>
-            <strong>Coming soon</strong>
+            <strong class="finance-pending-value">Coming soon</strong>
             <small>No cash ledger or opening balance is recorded.</small>
         </article>
         <article>
             <span>Customer receivables</span>
-            <strong>Coming soon</strong>
+            <strong class="finance-pending-value">Coming soon</strong>
             <small>Receivable balances are not yet tracked.</small>
         </article>
         <article>
             <span>Supplier payables</span>
-            <strong>Coming soon</strong>
+            <strong class="finance-pending-value">Coming soon</strong>
             <small>Supplier payment records are not yet tracked.</small>
         </article>
     </section>
@@ -73,8 +74,8 @@
             </div>
         </div>
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Type</th><th>Reference</th><th>Description</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead>
+            <table class="data-table finance-table finance-table--wide">
+                <thead><tr><th>Type</th><th>Reference</th><th>Description</th><th>Date</th><th class="finance-amount">Amount</th><th>Status</th></tr></thead>
                 <tbody>
                     @forelse ($transactions as $transaction)
                         <tr>
@@ -82,7 +83,7 @@
                             <td><strong>{{ $transaction['reference'] }}</strong></td>
                             <td>{{ $transaction['description'] }}</td>
                             <td>{{ $transaction['date']->format('M j, Y g:i A') }}</td>
-                            <td>₱{{ number_format($transaction['amount'], 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format($transaction['amount'], 2) }}</td>
                             <td><span class="status-badge {{ $transaction['status'] === 'completed' || $transaction['status'] === 'approved' || $transaction['status'] === 'received' ? 'status-active' : 'status-inactive' }}">{{ str($transaction['status'])->replace('_', ' ')->title() }}</span></td>
                         </tr>
                     @empty
@@ -135,4 +136,5 @@
             }
         });
     </script>
+    </div>
 @endsection

@@ -3,6 +3,7 @@
 @section('title', 'Sales revenue')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · SALES</p>
@@ -27,8 +28,8 @@
         </form>
 
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Sale</th><th>Customer</th><th>Cashier</th><th>Completed</th><th>Revenue · Ex VAT</th><th>Total · Inc VAT</th><th>Status</th></tr></thead>
+            <table class="data-table finance-table finance-table--wide">
+                <thead><tr><th>Sale</th><th>Customer</th><th>Cashier</th><th>Completed</th><th class="finance-amount">Revenue · Ex VAT</th><th class="finance-amount">Total · Inc VAT</th><th>Status</th></tr></thead>
                 <tbody>
                     @forelse ($sales as $sale)
                         <tr>
@@ -36,8 +37,8 @@
                             <td>{{ $sale->customer?->name ?? 'Walk-in customer' }}</td>
                             <td>{{ $sale->cashier->name }}</td>
                             <td>{{ $sale->completed_at?->setTimezone(config('app.business_timezone'))->format('M j, Y g:i A') ?? '—' }}</td>
-                            <td>₱{{ number_format((float) $sale->subtotal, 2) }}</td>
-                            <td>₱{{ number_format((float) $sale->total, 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format((float) $sale->subtotal, 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format((float) $sale->total, 2) }}</td>
                             <td><span class="status-badge {{ $sale->status === 'completed' ? 'status-active' : 'status-inactive' }}">{{ str($sale->status)->title() }}</span></td>
                         </tr>
                     @empty
@@ -62,4 +63,5 @@
             </nav>
         @endif
     </section>
+    </div>
 @endsection

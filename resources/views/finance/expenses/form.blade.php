@@ -3,6 +3,7 @@
 @section('title', $expense ? 'Edit expense' : 'Record expense')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · OPERATING COSTS</p>
@@ -51,4 +52,5 @@
             </div>
         </form>
     </section>
+    </div>
 @endsection

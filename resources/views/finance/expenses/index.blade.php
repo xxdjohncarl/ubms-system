@@ -3,6 +3,7 @@
 @section('title', 'Expenses')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · OPERATING COSTS</p>
@@ -37,8 +38,8 @@
         </form>
 
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Expense</th><th>Category / description</th><th>Supplier</th><th>Incurred</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+            <table class="data-table finance-table finance-table--wide">
+                <thead><tr><th>Expense</th><th>Category / description</th><th>Supplier</th><th>Incurred</th><th class="finance-amount">Amount</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
                     @forelse ($expenses as $expense)
                         <tr>
@@ -46,7 +47,7 @@
                             <td>{{ $expense->category }}<small>{{ $expense->description }}</small></td>
                             <td>{{ $expense->supplier_name ?? '—' }}</td>
                             <td>{{ $expense->incurred_on->format('M j, Y') }}</td>
-                            <td>₱{{ number_format((float) $expense->amount, 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format((float) $expense->amount, 2) }}</td>
                             <td><span class="status-badge {{ $expense->status === 'approved' ? 'status-active' : 'status-inactive' }}">{{ str($expense->status)->title() }}</span></td>
                             <td>
                                 @if (auth()->user()->hasPermission('finance.manage') && $expense->status === 'approved')
@@ -85,4 +86,5 @@
             </nav>
         @endif
     </section>
+    </div>
 @endsection

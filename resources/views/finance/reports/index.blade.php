@@ -3,6 +3,7 @@
 @section('title', 'Finance reports')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · REPORTING</p>
@@ -25,14 +26,14 @@
             </div>
         </div>
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Account</th><th>Amount</th></tr></thead>
+            <table class="data-table finance-table finance-table--report">
+                <thead><tr><th>Account</th><th class="finance-amount">Amount</th></tr></thead>
                 <tbody>
-                    <tr><td>Sales revenue · VAT excluded</td><td>₱{{ number_format($summary['revenue'], 2) }}</td></tr>
-                    <tr><td>Cost of goods sold</td><td>₱{{ number_format($summary['cogs'], 2) }}</td></tr>
-                    <tr><td><strong>Gross profit</strong></td><td><strong>₱{{ number_format($summary['gross_profit'], 2) }}</strong></td></tr>
-                    <tr><td>Approved operating expenses</td><td>₱{{ number_format($summary['operating_expenses'], 2) }}</td></tr>
-                    <tr><td><strong>Net profit before untracked ledgers</strong></td><td><strong>₱{{ number_format($summary['net_profit'], 2) }}</strong></td></tr>
+                    <tr><td>Sales revenue · VAT excluded</td><td class="finance-amount">₱{{ number_format($summary['revenue'], 2) }}</td></tr>
+                    <tr><td>Cost of goods sold</td><td class="finance-amount">₱{{ number_format($summary['cogs'], 2) }}</td></tr>
+                    <tr><td><strong>Gross profit</strong></td><td class="finance-amount"><strong>₱{{ number_format($summary['gross_profit'], 2) }}</strong></td></tr>
+                    <tr><td>Approved operating expenses</td><td class="finance-amount">₱{{ number_format($summary['operating_expenses'], 2) }}</td></tr>
+                    <tr><td><strong>Net profit before untracked ledgers</strong></td><td class="finance-amount"><strong>₱{{ number_format($summary['net_profit'], 2) }}</strong></td></tr>
                 </tbody>
             </table>
         </div>
@@ -43,4 +44,5 @@
         <h2>Coming soon</h2>
         <p>Cash flow requires an opening balance and recorded refund and supplier-payment transactions, which are not yet available.</p>
     </section>
+    </div>
 @endsection

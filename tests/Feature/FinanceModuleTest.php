@@ -107,6 +107,7 @@ class FinanceModuleTest extends TestCase
         foreach ($routes as $routeName) {
             $this->get(route($routeName))
                 ->assertOk()
+                ->assertSee('class="finance-page"', false)
                 ->assertSee('finance-nav-group', false)
                 ->assertSee('aria-current="page"', false);
         }

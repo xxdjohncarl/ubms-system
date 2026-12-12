@@ -3,6 +3,7 @@
 @section('title', 'Payments')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · COLLECTIONS</p>
@@ -40,15 +41,15 @@
         </form>
 
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Sale</th><th>Customer</th><th>Method</th><th>Amount</th><th>Paid at</th><th>Status</th></tr></thead>
+            <table class="data-table finance-table finance-table--wide">
+                <thead><tr><th>Sale</th><th>Customer</th><th>Method</th><th class="finance-amount">Amount</th><th>Paid at</th><th>Status</th></tr></thead>
                 <tbody>
                     @forelse ($payments as $payment)
                         <tr>
                             <td><strong>{{ $payment->sale->sale_number }}</strong></td>
                             <td>{{ $payment->sale->customer?->name ?? 'Walk-in customer' }}</td>
                             <td>{{ str($payment->method)->replace('_', ' ')->title() }}</td>
-                            <td>₱{{ number_format((float) $payment->amount, 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format((float) $payment->amount, 2) }}</td>
                             <td>{{ $payment->paid_at?->setTimezone(config('app.business_timezone'))->format('M j, Y g:i A') ?? '—' }}</td>
                             <td><span class="status-badge status-active">{{ str($payment->status)->title() }}</span></td>
                         </tr>
@@ -74,4 +75,5 @@
             </nav>
         @endif
     </section>
+    </div>
 @endsection

@@ -3,6 +3,7 @@
 @section('title', 'Refunds')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · CUSTOMER RETURNS</p>
@@ -18,4 +19,5 @@
             <p>The current sales schema does not store refund amounts or refund transactions. No refund totals are inferred from voided sales.</p>
         </div>
     </section>
+    </div>
 @endsection

@@ -3,6 +3,7 @@
 @section('title', 'Purchases & supplier payables')
 
 @section('content')
+    <div class="finance-page">
     <section class="page-heading">
         <div>
             <p class="eyebrow">FINANCE · PURCHASING</p>
@@ -31,8 +32,8 @@
         </form>
 
         <div class="table-scroll">
-            <table class="data-table">
-                <thead><tr><th>Purchase order</th><th>Supplier</th><th>Ordered</th><th>Expected</th><th>Order total</th><th>Status</th></tr></thead>
+            <table class="data-table finance-table finance-table--wide">
+                <thead><tr><th>Purchase order</th><th>Supplier</th><th>Ordered</th><th>Expected</th><th class="finance-amount">Order total</th><th>Status</th></tr></thead>
                 <tbody>
                     @forelse ($purchases as $purchase)
                         <tr>
@@ -40,7 +41,7 @@
                             <td>{{ $purchase->supplier->name }}</td>
                             <td>{{ $purchase->ordered_at?->format('M j, Y') ?? '—' }}</td>
                             <td>{{ $purchase->expected_at?->format('M j, Y') ?? '—' }}</td>
-                            <td>₱{{ number_format((float) $purchase->total, 2) }}</td>
+                            <td class="finance-amount">₱{{ number_format((float) $purchase->total, 2) }}</td>
                             <td><span class="status-badge {{ $purchase->status === 'received' ? 'status-active' : 'status-inactive' }}">{{ str($purchase->status)->replace('_', ' ')->title() }}</span></td>
                         </tr>
                     @empty
@@ -65,4 +66,5 @@
             </nav>
         @endif
     </section>
+    </div>
 @endsection
