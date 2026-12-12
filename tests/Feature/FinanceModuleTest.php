@@ -138,12 +138,15 @@ class FinanceModuleTest extends TestCase
 
         $response = $this->actingAs($administrator)->get(route('dashboard'))->assertOk();
         $html = (string) $response->getContent();
+        $financeNavStart = strpos($html, '<nav class="finance-subnav" aria-label="Finance navigation">');
+        $financeNavEnd = strpos($html, '</nav>', $financeNavStart);
+        $financeNav = substr($html, $financeNavStart, $financeNavEnd - $financeNavStart);
         $positions = [];
 
         foreach ($financeLinks as $routeName => $label) {
             $response->assertSee('href="'.route($routeName).'"', false);
             $response->assertSee($label);
-            $position = strpos($html, '<span class="finance-subnav-label">'.e($label).'</span>');
+            $position = strpos($financeNav, '<span class="finance-subnav-label">'.e($label).'</span>');
             $positions[] = $position;
         }
 
@@ -152,7 +155,7 @@ class FinanceModuleTest extends TestCase
 
         $this->assertSame(7, count(array_filter($positions, 'is_int')));
         $this->assertSame($sortedPositions, $positions);
-        $this->assertSame(7, substr_count($html, 'class="finance-subnav-icon"'));
+        $this->assertSame(7, substr_count($financeNav, 'class="finance-subnav-icon"'));
         $response->assertSee('<details class="finance-nav-group"', false);
     }
 

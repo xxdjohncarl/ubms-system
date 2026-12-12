@@ -42,7 +42,7 @@
                 <div><dt>Barcode</dt><dd>{{ $product->barcode ?: '—' }}</dd></div>
                 <div><dt>Category</dt><dd>{{ $product->category?->name ?? 'Uncategorized' }}</dd></div>
                 <div><dt>Brand</dt><dd>{{ $product->brand?->name ?? 'Unbranded' }}</dd></div>
-                <div><dt>Quantity</dt><dd>{{ $product->tracks_inventory ? number_format((float) $product->stock_on_hand, 3) : 'Not tracked' }}</dd></div>
+                <div><dt>Total stock across locations</dt><dd>{{ $product->tracks_inventory ? number_format((float) $product->stock_on_hand, 3) : 'Not tracked' }}</dd></div>
                 <div><dt>Unit</dt><dd>{{ $product->unit->abbreviation }}</dd></div>
                 @if (auth()->user()->hasPermission('inventory.manage'))
                     <div><dt>Cost price</dt><dd>₱{{ number_format((float) $product->purchase_price, 2) }}</dd></div>
@@ -69,6 +69,18 @@
         </div>
     </section>
 
+    @if ($product->tracks_inventory)
+        <section class="panel warehouse-product-balances">
+            <div class="panel-heading"><div><span class="panel-kicker">LOCATION BALANCES</span><h2>Stock by warehouse and store</h2></div></div>
+            <div class="warehouse-balance-list">
+                @foreach ($stockLocations as $location)
+                    @php($balance = $product->inventoryBalances->firstWhere('location_id', $location->id))
+                    <div><span>{{ $location->name }}</span><strong>{{ number_format((float) ($balance?->quantity ?? 0), 3) }} {{ $product->unit->abbreviation }}</strong></div>
+                @endforeach
+            </div>
+        </section>
+    @endif
+
     @if (auth()->user()->hasPermission('inventory.adjust') && $product->tracks_inventory)
         <section class="panel stock-adjust-panel product-stock-panel" id="stock-adjustments">
             <div class="panel-heading">
@@ -78,6 +90,13 @@
             <p class="muted-copy">Every stock change is recorded in the inventory ledger.</p>
             <form method="POST" action="{{ route('inventory.products.adjustments.store', $product) }}" class="product-stock-form">
                 @csrf
+                <label>Location
+                    <select name="location_id" required>
+                        @foreach ($stockLocations as $location)
+                            <option value="{{ $location->id }}">{{ $location->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
                 <label>Adjustment type
                     <select name="direction" required>
                         <option value="increase">Stock In</option>

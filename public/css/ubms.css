@@ -707,6 +707,99 @@ a.count-pill:hover { border-color: #c6dcfb; background: #e5f1ff; }
 .leave-type-edit-form { min-width: 390px; margin-top: 8px; padding: 12px; border: 1px solid #e6ecf4; border-radius: 9px; background: #fff; }
 .leave-remove-button { min-height: 32px; padding: 0 9px; color: #a3333e; font-size: 10px; }
 .leave-settings-panel .table-scroll { margin-top: 14px; }
+.warehouse-page { display: flex; min-width: 0; max-width: 100%; flex-direction: column; gap: 16px; overflow-x: clip; }
+.warehouse-page > .page-heading { margin: 0; }
+.warehouse-page > .notice { margin: 0; }
+.warehouse-breadcrumb { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; color: #8190a6; font-size: 11px; }
+.warehouse-breadcrumb a { color: #2770d2; font-weight: 700; }
+.warehouse-banner { min-height: 145px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px 28px; color: #fff; border-radius: 15px; background: radial-gradient(circle at 85% 30%, rgba(88,168,255,.48), transparent 30%), linear-gradient(110deg, #0b3473, #126ce2); box-shadow: 0 12px 28px rgba(14,79,173,.14); }
+.warehouse-banner h1 { margin: 0; font-size: clamp(22px, 2.4vw, 29px); letter-spacing: -.7px; }
+.warehouse-banner p:not(.eyebrow) { margin: 8px 0 0; color: #d0e4ff; font-size: 12px; line-height: 1.5; }
+.warehouse-banner .eyebrow { color: #a8d1ff; }
+.warehouse-banner .button { flex: 0 0 auto; }
+.warehouse-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.warehouse-summary-grid > article, .warehouse-detail-grid > article { display: flex; min-width: 0; min-height: 112px; flex-direction: column; justify-content: space-between; gap: 7px; padding: 16px; border: 1px solid #e6ecf4; border-radius: 12px; background: linear-gradient(135deg, #fff, #f8fafd); box-shadow: 0 4px 14px rgba(15,35,70,.025); }
+.warehouse-summary-grid > article > span, .warehouse-detail-grid > article > span { color: #718096; font-size: 11px; font-weight: 650; }
+.warehouse-summary-grid > article > strong, .warehouse-detail-grid > article > strong { color: #183253; font-size: clamp(18px, 1.8vw, 23px); line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.warehouse-summary-grid > article > small { color: #7c8aa0; font-size: 10px; line-height: 1.45; }
+.warehouse-summary-grid .warehouse-stock-summary { justify-content: flex-start; }
+.warehouse-stock-summary > strong { margin-top: 1px; font-size: 15px !important; }
+.warehouse-stock-summary > strong small { color: #718096; font-size: 11px; }
+.warehouse-section { display: flex; min-width: 0; flex-direction: column; gap: 13px; }
+.warehouse-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.warehouse-section-heading h2 { margin: 0; color: #142541; font-size: 18px; }
+.warehouse-search { display: flex; min-width: min(100%, 400px); align-items: center; gap: 8px; }
+.warehouse-search .search-control { max-width: none; }
+.warehouse-search .button { min-height: 39px; font-size: 11px; white-space: nowrap; }
+.warehouse-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+.warehouse-card { display: flex; min-width: 0; flex-direction: column; gap: 10px; padding: 17px; border: 1px solid #e3eaf3; border-radius: 14px; background: #fff; box-shadow: 0 7px 20px rgba(15,35,70,.04); }
+.warehouse-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.warehouse-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; color: #1769e8; background: #edf4ff; font-size: 18px; }
+.warehouse-code { padding: 5px 8px; border-radius: 20px; color: #2764ad; background: #eff6ff; font-size: 10px; font-weight: 800; }
+.warehouse-card h3 { margin: 0; color: #183253; font-size: 16px; }
+.warehouse-location { min-height: 17px; margin: -6px 0 0; color: #7c8aa0; font-size: 11px; overflow-wrap: anywhere; }
+.warehouse-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.warehouse-metrics > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 9px; border-radius: 8px; background: #f7f9fc; }
+.warehouse-metrics dt { color: #7c8aa0; font-size: 10px; }
+.warehouse-metrics dd { margin: 0; color: #243a5a; font-size: 14px; font-weight: 800; }
+.warehouse-card-stock { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding-top: 9px; border-top: 1px solid #edf1f6; }
+.warehouse-card-stock > span { color: #7c8aa0; font-size: 10px; }
+.warehouse-card-stock > strong { color: #244365; font-size: 12px; overflow-wrap: anywhere; }
+.warehouse-card-actions, .page-heading-actions, .warehouse-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.warehouse-card-actions { margin-top: auto; padding-top: 4px; }
+.warehouse-card-actions .button { min-height: 36px; padding: 0 12px; font-size: 10px; }
+.warehouse-card-actions .table-action { min-height: 34px; display: inline-flex; align-items: center; padding: 0 5px; }
+.warehouse-data-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr); align-items: start; gap: 14px; }
+.warehouse-table-panel { min-width: 0; padding: 18px 0 0; overflow: hidden; }
+.warehouse-table-panel > .panel-heading { padding: 0 18px 14px; }
+.warehouse-compact-table { min-width: 680px; }
+.warehouse-compact-table td { vertical-align: middle; }
+.warehouse-inventory-panel { min-width: 0; }
+.warehouse-inventory-table { min-width: 850px; }
+.warehouse-inventory-table td { vertical-align: middle; }
+.warehouse-filters { flex-wrap: wrap; align-items: flex-end; gap: 9px; }
+.warehouse-filters > .search-control { flex: 1 1 210px; max-width: none; }
+.warehouse-filters > select { min-width: 140px; max-width: 100%; }
+.warehouse-filters > .button { white-space: nowrap; }
+.warehouse-date-field { display: flex; min-width: 120px; flex-direction: column; gap: 5px; color: #66758d; font-size: 10px; font-weight: 700; }
+.warehouse-date-field input { width: 100%; min-height: 39px; padding: 0 9px; border: 1px solid #e1e8f1; border-radius: 8px; color: #3a4b64; background: #fff; font-size: 11px; }
+.warehouse-detail-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.warehouse-detail-grid > article { min-height: 94px; }
+.warehouse-detail-grid > article > strong { font-size: 14px; }
+.warehouse-delete-form { display: flex; justify-content: flex-end; }
+.warehouse-delete-form .table-action-danger { min-height: 34px; padding: 0 10px; border: 1px solid #f0d7da; border-radius: 8px; background: #fff; }
+.warehouse-form-panel { padding: 20px; }
+.warehouse-form textarea, .transfer-form textarea { width: 100%; min-height: 42px; padding: 9px 10px; border: 1px solid #dbe3ee; border-radius: 9px; color: #243650; background: #fff; font: inherit; resize: vertical; }
+.warehouse-form .warehouse-wide-field, .transfer-form .warehouse-wide-field { grid-column: 1 / -1; }
+.warehouse-form-actions { padding-top: 4px; }
+.warehouse-code-readonly, .warehouse-transfer-meta > div { display: flex; flex-direction: column; gap: 4px; padding: 11px 13px; border: 1px solid #e7edf5; border-radius: 9px; background: #f8fafd; }
+.warehouse-code-readonly span, .warehouse-transfer-meta span { color: #7c8aa0; font-size: 10px; }
+.warehouse-code-readonly strong, .warehouse-transfer-meta strong { color: #244365; font-size: 12px; }
+.warehouse-transfer-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.transfer-lines { display: flex; min-width: 0; flex-direction: column; gap: 10px; padding: 15px; border: 1px solid #e3eaf3; border-radius: 12px; background: #fbfcfe; }
+.transfer-item-list { display: flex; min-width: 0; flex-direction: column; gap: 9px; }
+.transfer-item-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(110px, .7fr) minmax(125px, .8fr) minmax(125px, .8fr) auto; align-items: end; gap: 10px; padding: 12px; border: 1px solid #e6ecf4; border-radius: 10px; background: #fff; }
+.transfer-item-row > label { display: flex; min-width: 0; flex-direction: column; gap: 6px; color: #354760; font-size: 11px; font-weight: 700; }
+.transfer-item-row select, .transfer-item-row input { width: 100%; min-width: 0; min-height: 39px; padding: 0 9px; border: 1px solid #dbe3ee; border-radius: 8px; color: #354760; background: #fff; font-size: 11px; }
+.transfer-stock-readout { display: flex; min-width: 0; min-height: 39px; flex-direction: column; justify-content: center; gap: 3px; }
+.transfer-stock-readout span { color: #8190a6; font-size: 9px; }
+.transfer-stock-readout strong { color: #244365; font-size: 11px; overflow-wrap: anywhere; }
+.transfer-item-row > .table-action { min-height: 36px; display: inline-flex; align-items: center; padding: 0 4px; }
+.warehouse-workflow-note { padding: 11px 13px; border-left: 3px solid #4b96ee; border-radius: 5px; color: #52657f; background: #f0f6ff; font-size: 11px; line-height: 1.5; }
+.transfer-status-grid > article { min-height: 104px; }
+.transfer-actions { display: flex; flex-direction: column; gap: 13px; }
+.transfer-actions .panel-heading { width: 100%; margin: 0; }
+.transfer-action-row { display: flex; width: 100%; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.transfer-action-row form:not(.transfer-cancel-form) { margin: 0; }
+.transfer-cancel-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.transfer-cancel-form label { display: flex; min-width: min(100%, 220px); flex-direction: column; gap: 5px; color: #66758d; font-size: 10px; font-weight: 700; }
+.transfer-cancel-form input { min-height: 39px; padding: 0 9px; border: 1px solid #dbe3ee; border-radius: 8px; color: #354760; background: #fff; font-size: 11px; }
+.transfer-action-row .button { min-height: 39px; font-size: 11px; }
+.transfer-status-grid .warehouse-summary-grid { margin: 0; }
+.warehouse-balance-list { display: flex; flex-direction: column; }
+.warehouse-balance-list > div { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid #edf1f6; color: #64738d; font-size: 12px; }
+.warehouse-balance-list strong { color: #183253; font-variant-numeric: tabular-nums; }
+.warehouse-product-balances { padding: 18px; }
 @media (max-width: 760px) {
     .user-admin-page > .page-heading, .leave-page > .page-heading { margin-bottom: 0; }
     .user-admin-list-heading { align-items: flex-start; flex-direction: column; }
@@ -721,6 +814,26 @@ a.count-pill:hover { border-color: #c6dcfb; background: #e5f1ff; }
     .sales-report-products { grid-column: auto; }
     .leave-review-form { grid-template-columns: minmax(0, 1fr); }
     .leave-review-form .button { justify-self: start; }
+    .warehouse-banner, .warehouse-section-heading { align-items: stretch; flex-direction: column; }
+    .warehouse-banner .button { align-self: flex-start; }
+    .warehouse-search { min-width: 0; flex-wrap: wrap; }
+    .warehouse-search .search-control { flex-basis: 100%; }
+    .warehouse-card-grid, .warehouse-data-grid { grid-template-columns: 1fr; }
+    .warehouse-summary-grid, .warehouse-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .warehouse-transfer-meta { grid-template-columns: 1fr; }
+    .transfer-item-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .transfer-item-row > label:first-child { grid-column: 1 / -1; }
+    .warehouse-page > .page-heading { align-items: flex-start; flex-direction: column; }
+    .warehouse-page > .page-heading .page-heading-actions { width: 100%; }
+}
+@media (max-width: 480px) {
+    .warehouse-summary-grid, .warehouse-detail-grid { grid-template-columns: 1fr; }
+    .warehouse-page .panel { padding-right: 14px; padding-left: 14px; }
+    .warehouse-page .inventory-panel, .warehouse-page .warehouse-table-panel { padding: 0; }
+    .warehouse-page .warehouse-table-panel > .panel-heading { padding: 15px 14px 12px; }
+    .transfer-item-row { grid-template-columns: minmax(0, 1fr); }
+    .transfer-item-row > label:first-child { grid-column: auto; }
+    .warehouse-banner { padding: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }

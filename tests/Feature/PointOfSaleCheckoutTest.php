@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Payment;
 use App\Models\Product;
@@ -10,6 +11,7 @@ use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\Unit;
 use App\Models\User;
+use App\Models\WarehouseLocation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -69,6 +71,40 @@ class PointOfSaleCheckoutTest extends TestCase
             'amount' => 300,
             'received_by' => $cashier->id,
         ]);
+    }
+
+    public function test_pos_sale_deducts_only_retail_store_stock(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $product = $this->productWithStock(5);
+        $warehouse = WarehouseLocation::query()->where('code', 'WH-001')->firstOrFail();
+        $store = WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->firstOrFail();
+        InventoryBalance::query()->create([
+            'location_id' => $warehouse->id,
+            'product_id' => $product->id,
+            'quantity' => 7,
+        ]);
+        $product->stock_on_hand = 12;
+        $product->save();
+
+        $this->actingAs($cashier)->post(route('sales.store'), [
+            'checkout_token' => '7f3299b0-6a5a-45b1-96d1-1b9f4d0f0001',
+            'payment_method' => 'cash',
+            'amount_tendered' => '150.00',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => '1'],
+            ],
+        ])->assertRedirect();
+
+        $this->assertSame('4.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
+        $this->assertSame('7.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame('11.000', $product->fresh()->stock_on_hand);
     }
 
     public function test_cashier_can_open_checkout_with_active_products(): void
@@ -185,7 +221,7 @@ class PointOfSaleCheckoutTest extends TestCase
     {
         $cashier = $this->userWithRole('cashier');
         $availableProduct = $this->productWithStock(5, 'POS-001');
-        $shortProduct = $this->productWithStock(0.5, 'POS-002');
+        $shortProduct = $this->productWithStock(0, 'POS-002');
 
         $this->actingAs($cashier)->from(route('sales.create'))->post(route('sales.store'), [
             'checkout_token' => '7087e9ef-44e1-484a-8c68-4f83037f5d01',
@@ -202,7 +238,7 @@ class PointOfSaleCheckoutTest extends TestCase
         $this->assertSame(0, SaleItem::query()->count());
         $this->assertSame(0, Payment::query()->count());
         $this->assertSame('5.000', $availableProduct->fresh()->stock_on_hand);
-        $this->assertSame('0.500', $shortProduct->fresh()->stock_on_hand);
+        $this->assertSame('0.000', $shortProduct->fresh()->stock_on_hand);
         $this->assertSame(2, InventoryMovement::query()->count());
     }
 
@@ -262,6 +298,11 @@ class PointOfSaleCheckoutTest extends TestCase
             'quantity' => $quantity,
             'unit_cost' => 100,
             'notes' => 'Test stock.',
+        ]);
+        InventoryBalance::query()->create([
+            'location_id' => WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+            'product_id' => $product->id,
+            'quantity' => $quantity,
         ]);
 
         return $product;

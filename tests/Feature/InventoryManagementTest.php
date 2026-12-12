@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\Unit;
 use App\Models\User;
+use App\Models\WarehouseLocation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -134,15 +136,15 @@ class InventoryManagementTest extends TestCase
 
         $this->actingAs($user)->post(route('inventory.products.adjustments.store', $product), [
             'direction' => 'increase',
-            'quantity' => '1.500',
+            'quantity' => '1',
             'notes' => 'Cycle count correction',
         ])->assertRedirect();
 
-        $this->assertSame('3.500', $product->fresh()->stock_on_hand);
+        $this->assertSame('3.000', $product->fresh()->stock_on_hand);
         $this->assertDatabaseHas('inventory_movements', [
             'product_id' => $product->id,
             'movement_type' => 'adjustment',
-            'quantity' => 1.5,
+            'quantity' => 1,
         ]);
     }
 
@@ -399,6 +401,11 @@ class InventoryManagementTest extends TestCase
             'quantity' => $quantity,
             'unit_cost' => 100,
             'notes' => 'Test opening balance',
+        ]);
+        InventoryBalance::query()->create([
+            'location_id' => WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+            'product_id' => $product->id,
+            'quantity' => $quantity,
         ]);
 
         return $product;

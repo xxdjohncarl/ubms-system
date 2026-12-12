@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Position;
 use App\Models\Product;
@@ -15,6 +16,7 @@ use App\Models\ServiceJobUpdate;
 use App\Models\ServicePartUsed;
 use App\Models\Unit;
 use App\Models\User;
+use App\Models\WarehouseLocation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -33,7 +35,7 @@ class ServiceJobWorkflowTest extends TestCase
         $cashier = $this->userWithRole('cashier');
         $technician = $this->userWithRole('technician');
         $customer = $this->customer();
-        $product = $this->productWithStock(5);
+        $product = $this->productWithStock(5, 'm');
 
         $this->actingAs($cashier)->post(route('services.store'), [
             'customer_id' => $customer->id,
@@ -181,7 +183,7 @@ class ServiceJobWorkflowTest extends TestCase
         $cashier = $this->userWithRole('cashier');
         $technician = $this->userWithRole('technician');
         $job = $this->serviceJob($this->customer());
-        $product = $this->productWithStock(0.5);
+        $product = $this->productWithStock(0);
         ServiceAssignment::query()->create([
             'service_job_id' => $job->id,
             'technician_id' => $technician->id,
@@ -199,7 +201,7 @@ class ServiceJobWorkflowTest extends TestCase
                 'quantity' => 'There is not enough stock to record these parts.',
             ]);
 
-        $this->assertSame('0.500', $product->fresh()->stock_on_hand);
+        $this->assertSame('0.000', $product->fresh()->stock_on_hand);
         $this->assertSame(0, ServicePartUsed::query()->count());
         $this->assertSame(1, InventoryMovement::query()->count());
     }
@@ -209,7 +211,7 @@ class ServiceJobWorkflowTest extends TestCase
         $cashier = $this->userWithRole('cashier');
         $technician = $this->userWithRole('technician');
         $job = $this->serviceJob($this->customer());
-        $product = $this->productWithStock(5);
+        $product = $this->productWithStock(5, 'm');
         ServiceAssignment::query()->create([
             'service_job_id' => $job->id,
             'technician_id' => $technician->id,
@@ -461,10 +463,10 @@ class ServiceJobWorkflowTest extends TestCase
         ]);
     }
 
-    private function productWithStock(float $quantity): Product
+    private function productWithStock(float $quantity, string $unitAbbreviation = 'pc'): Product
     {
         $product = Product::query()->create([
-            'unit_id' => Unit::query()->where('abbreviation', 'pc')->value('id'),
+            'unit_id' => Unit::query()->where('abbreviation', $unitAbbreviation)->value('id'),
             'sku' => 'PART-TEST-001',
             'name' => 'Power module',
             'purchase_price' => 100,
@@ -481,6 +483,11 @@ class ServiceJobWorkflowTest extends TestCase
             'quantity' => $quantity,
             'unit_cost' => 100,
             'notes' => 'Test opening stock.',
+        ]);
+        InventoryBalance::query()->create([
+            'location_id' => WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+            'product_id' => $product->id,
+            'quantity' => $quantity,
         ]);
 
         return $product;

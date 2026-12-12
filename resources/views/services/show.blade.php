@@ -136,7 +136,7 @@
             <form method="POST" action="{{ route('services.parts.store', $job) }}" class="panel service-action-panel">
                 @csrf
                 <h2>Record parts used</h2>
-                <label class="form-field"><span>Inventory item</span><select name="product_id" required><option value="">Choose part</option>@foreach ($products as $product)<option value="{{ $product->id }}">{{ $product->name }} · {{ $product->sku }} · {{ number_format((float) $product->stock_on_hand, 3) }} on hand</option>@endforeach</select></label>
+                <label class="form-field"><span>Inventory item</span><select name="product_id" required><option value="">Choose part</option>@foreach ($products as $product)<option value="{{ $product->id }}">{{ $product->name }} · {{ $product->sku }} · {{ number_format((float) ($product->inventoryBalances->first()?->quantity ?? 0), 3) }} in store</option>@endforeach</select></label>
                 <label class="form-field"><span>Quantity</span><input name="quantity" type="number" min="0.001" step="0.001" required></label>
                 <label class="form-field"><span>Usage note</span><input name="notes" maxlength="1000" required></label>
                 <button class="button button-primary" type="submit">Deduct parts</button>

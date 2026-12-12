@@ -5,11 +5,13 @@ namespace App\Http\Controllers\Sales;
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Customer;
-use App\Models\InventoryMovement;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\WarehouseLocation;
+use App\Services\Inventory\QuantityPrecision;
+use App\Services\Inventory\StockLedger;
 use App\Services\VatCalculator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -57,19 +59,28 @@ class SaleController extends Controller
 
     public function create(): View
     {
+        $store = WarehouseLocation::query()
+            ->where('location_type', WarehouseLocation::TYPE_STORE)
+            ->firstOrFail();
+
         return view('sales.create', [
             'vatRatePercent' => VatCalculator::RATE_PERCENT,
             'checkoutToken' => (string) Str::uuid(),
             'products' => Product::query()
                 ->where('is_active', true)
+                ->with(['inventoryBalances' => fn ($query) => $query->where('location_id', $store->id)])
                 ->orderBy('name')
-                ->get(['id', 'sku', 'barcode', 'name', 'selling_price', 'stock_on_hand', 'tracks_inventory']),
+                ->get(['id', 'sku', 'barcode', 'name', 'selling_price', 'tracks_inventory']),
             'customers' => Customer::query()->orderBy('name')->get(['id', 'name', 'phone']),
         ]);
     }
 
-    public function store(Request $request, VatCalculator $vatCalculator): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        VatCalculator $vatCalculator,
+        StockLedger $stockLedger,
+        QuantityPrecision $quantityPrecision,
+    ): RedirectResponse {
         $validated = $request->validate([
             'checkout_token' => ['required', 'uuid'],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
@@ -88,7 +99,14 @@ class SaleController extends Controller
         ]);
 
         $cashierId = (int) $request->user()->id;
-        $sale = DB::transaction(function () use ($validated, $request, $vatCalculator, $cashierId): Sale {
+        $sale = DB::transaction(function () use (
+            $validated,
+            $request,
+            $vatCalculator,
+            $cashierId,
+            $stockLedger,
+            $quantityPrecision,
+        ): Sale {
             $existingSale = $this->findExistingCheckout($validated['checkout_token'], $cashierId);
 
             if ($existingSale !== null) {
@@ -97,6 +115,7 @@ class SaleController extends Controller
 
             $products = Product::query()
                 ->whereKey(collect($validated['items'])->pluck('product_id'))
+                ->with('unit:id,name,abbreviation')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
@@ -114,6 +133,10 @@ class SaleController extends Controller
                 ]);
             }
 
+            $store = WarehouseLocation::query()
+                ->where('location_type', WarehouseLocation::TYPE_STORE)
+                ->lockForUpdate()
+                ->firstOrFail();
             $lines = [];
             $grossTotalCents = 0;
 
@@ -126,8 +149,13 @@ class SaleController extends Controller
                     ]);
                 }
 
+                $quantityPrecision->assertValid(
+                    $product->unit->abbreviation,
+                    $item['quantity'],
+                    "items.{$index}.quantity",
+                );
                 $quantityMilliUnits = (int) round((float) $item['quantity'] * 1000);
-                $stockMilliUnits = (int) round((float) $product->stock_on_hand * 1000);
+                $stockMilliUnits = $stockLedger->availableMilliUnits($product, $store);
 
                 if ($product->tracks_inventory && $stockMilliUnits < $quantityMilliUnits) {
                     throw ValidationException::withMessages([
@@ -212,20 +240,17 @@ class SaleController extends Controller
                 ]);
 
                 if ($product->tracks_inventory) {
-                    $product->stock_on_hand = ((int) round((float) $product->stock_on_hand * 1000)
-                        - $line['quantity_milli_units']) / 1000;
-                    $product->save();
-
-                    InventoryMovement::query()->create([
-                        'product_id' => $product->id,
-                        'movement_type' => 'sale',
-                        'quantity' => -$quantity,
-                        'unit_cost' => $product->purchase_price,
-                        'reference_type' => Sale::class,
-                        'reference_id' => $sale->id,
-                        'performed_by' => $request->user()->id,
-                        'notes' => 'Sold on '.$sale->sale_number.'.',
-                    ]);
+                    $stockLedger->change(
+                        $product,
+                        $store,
+                        -$line['quantity_milli_units'],
+                        'sale',
+                        $request->user(),
+                        'Sold on '.$sale->sale_number.'.',
+                        Sale::class,
+                        $sale->id,
+                        fromLocation: $store,
+                    );
                 }
             }
 

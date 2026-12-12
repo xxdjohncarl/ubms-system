@@ -18,7 +18,14 @@ use App\Http\Controllers\Hr\EmployeeController;
 use App\Http\Controllers\Hr\LeaveConfigurationController;
 use App\Http\Controllers\Hr\LeaveRequestController;
 use App\Http\Controllers\Hr\PayrollController;
+use App\Http\Controllers\Inventory\CategoryController;
+use App\Http\Controllers\Inventory\InventoryMovementController;
 use App\Http\Controllers\Inventory\ProductController;
+use App\Http\Controllers\Inventory\StockAdjustmentController;
+use App\Http\Controllers\Inventory\StockTransferController;
+use App\Http\Controllers\Inventory\UnitController;
+use App\Http\Controllers\Inventory\WarehouseController;
+use App\Http\Controllers\Inventory\WarehouseInventoryController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Reports\SalesReportController;
@@ -106,6 +113,57 @@ Route::middleware(['auth', 'permission:inventory.view'])
     ->name('inventory.products.')
     ->group(function (): void {
         Route::get('/', [ProductController::class, 'index'])->name('index');
+    });
+
+Route::middleware(['auth', 'permission:inventory.view'])
+    ->prefix('/inventory')
+    ->name('inventory.')
+    ->group(function (): void {
+        Route::get('/warehouses', [WarehouseController::class, 'index'])->name('warehouses.index');
+        Route::get('/warehouses/{warehouse}', [WarehouseController::class, 'show'])->whereNumber('warehouse')->name('warehouses.show');
+        Route::get('/warehouse-inventory', [WarehouseInventoryController::class, 'index'])->name('warehouse-inventory.index');
+        Route::get('/store-inventory', [WarehouseInventoryController::class, 'store'])->name('store-inventory.index');
+        Route::get('/categories', [CategoryController::class, 'index'])->name('categories.index');
+        Route::get('/units', [UnitController::class, 'index'])->name('units.index');
+        Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
+        Route::get('/transfers/{transfer}', [StockTransferController::class, 'show'])->whereNumber('transfer')->name('transfers.show');
+        Route::get('/adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
+        Route::get('/movements', [InventoryMovementController::class, 'index'])->name('movements.index');
+    });
+
+Route::middleware(['auth', 'permission:inventory.manage'])
+    ->prefix('/inventory')
+    ->name('inventory.')
+    ->group(function (): void {
+        Route::get('/warehouses/create', [WarehouseController::class, 'create'])->name('warehouses.create');
+        Route::post('/warehouses', [WarehouseController::class, 'store'])->name('warehouses.store');
+        Route::get('/warehouses/{warehouse}/edit', [WarehouseController::class, 'edit'])->name('warehouses.edit');
+        Route::put('/warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
+        Route::delete('/warehouses/{warehouse}', [WarehouseController::class, 'destroy'])->name('warehouses.destroy');
+        Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
+        Route::get('/transfers/availability', [StockTransferController::class, 'availability'])->name('transfers.availability');
+        Route::post('/transfers', [StockTransferController::class, 'store'])->name('transfers.store');
+        Route::post('/transfers/{transfer}/approve', [StockTransferController::class, 'approve'])->name('transfers.approve');
+        Route::post('/transfers/{transfer}/dispatch', [StockTransferController::class, 'dispatch'])->name('transfers.dispatch');
+        Route::post('/transfers/{transfer}/receive', [StockTransferController::class, 'receive'])->name('transfers.receive');
+        Route::post('/transfers/{transfer}/complete', [StockTransferController::class, 'complete'])->name('transfers.complete');
+        Route::post('/transfers/{transfer}/cancel', [StockTransferController::class, 'cancel'])->name('transfers.cancel');
+        Route::get('/categories/create', [CategoryController::class, 'create'])->name('categories.create');
+        Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');
+        Route::get('/categories/{category}/edit', [CategoryController::class, 'edit'])->name('categories.edit');
+        Route::put('/categories/{category}', [CategoryController::class, 'update'])->name('categories.update');
+        Route::get('/units/create', [UnitController::class, 'create'])->name('units.create');
+        Route::post('/units', [UnitController::class, 'store'])->name('units.store');
+        Route::get('/units/{unit}/edit', [UnitController::class, 'edit'])->name('units.edit');
+        Route::put('/units/{unit}', [UnitController::class, 'update'])->name('units.update');
+    });
+
+Route::middleware(['auth', 'permission:inventory.adjust'])
+    ->prefix('/inventory')
+    ->name('inventory.')
+    ->group(function (): void {
+        Route::get('/adjustments/create', [StockAdjustmentController::class, 'create'])->name('adjustments.create');
+        Route::post('/adjustments', [StockAdjustmentController::class, 'store'])->name('adjustments.store');
     });
 
 Route::middleware(['auth', 'permission:inventory.manage'])

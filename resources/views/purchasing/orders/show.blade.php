@@ -56,7 +56,7 @@
                 <div class="receipt-history-row">
                     <strong>{{ $receipt->receipt_number }}</strong>
                     <span>{{ $receipt->received_at->format('M j, Y g:i A') }}</span>
-                    <span>{{ $receipt->items->sum('quantity') }} units</span>
+                    <span>{{ $receipt->items->sum('quantity') }} units · {{ $receipt->location?->name ?? 'Unknown location' }}</span>
                 </div>
             @endforeach
         </section>
@@ -81,6 +81,16 @@
                     </tbody>
                 </table>
             </div>
+            <label class="form-field receiving-notes">
+                <span>Receive into</span>
+                <select name="location_id" required>
+                    @foreach ($receivingLocations as $location)
+                        <option value="{{ $location->id }}" @selected($location->location_type === \App\Models\WarehouseLocation::TYPE_STORE)>
+                            {{ $location->name }}
+                        </option>
+                    @endforeach
+                </select>
+            </label>
             <label class="form-field receiving-notes"><span>Receipt notes <small>Optional</small></span><textarea name="notes" rows="3" maxlength="2000"></textarea></label>
             <button class="button button-primary" type="submit">Record receipt</button>
         </form>

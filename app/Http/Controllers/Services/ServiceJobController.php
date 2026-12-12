@@ -6,13 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Customer;
 use App\Models\Employee;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\ServiceAssignment;
 use App\Models\ServiceJob;
 use App\Models\ServiceJobUpdate;
 use App\Models\ServicePartUsed;
 use App\Models\User;
+use App\Models\WarehouseLocation;
+use App\Services\Inventory\QuantityPrecision;
+use App\Services\Inventory\StockLedger;
 use App\Services\ServiceJobBillingService;
 use App\Services\VatCalculator;
 use Illuminate\Database\Eloquent\Builder;
@@ -167,8 +169,12 @@ class ServiceJobController extends Controller
                 ? Product::query()
                     ->where('is_active', true)
                     ->where('tracks_inventory', true)
+                    ->with(['inventoryBalances' => fn ($query) => $query->where(
+                        'location_id',
+                        WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+                    )])
                     ->orderBy('name')
-                    ->get(['id', 'name', 'sku', 'stock_on_hand'])
+                    ->get(['id', 'name', 'sku'])
                 : collect(),
         ]);
     }
@@ -312,15 +318,19 @@ class ServiceJobController extends Controller
         return back()->with('status', 'Service job updated.');
     }
 
-    public function recordPart(Request $request, ServiceJob $serviceJob): RedirectResponse
-    {
+    public function recordPart(
+        Request $request,
+        ServiceJob $serviceJob,
+        StockLedger $stockLedger,
+        QuantityPrecision $quantityPrecision,
+    ): RedirectResponse {
         $validated = $request->validate([
             'product_id' => ['required', 'integer', 'exists:products,id'],
             'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,3'],
             'notes' => ['required', 'string', 'max:1000'],
         ]);
 
-        DB::transaction(function () use ($validated, $serviceJob, $request): void {
+        DB::transaction(function () use ($validated, $serviceJob, $request, $stockLedger, $quantityPrecision): void {
             $job = ServiceJob::query()->lockForUpdate()->findOrFail($serviceJob->id);
             $this->authorizeJobAccess($job, $request->user());
 
@@ -331,8 +341,13 @@ class ServiceJobController extends Controller
             }
 
             $product = Product::query()->lockForUpdate()->findOrFail($validated['product_id']);
+            $product->loadMissing('unit');
+            $store = WarehouseLocation::query()
+                ->where('location_type', WarehouseLocation::TYPE_STORE)
+                ->lockForUpdate()
+                ->firstOrFail();
             $quantityMilliUnits = (int) round((float) $validated['quantity'] * 1000);
-            $stockMilliUnits = (int) round((float) $product->stock_on_hand * 1000);
+            $stockMilliUnits = $stockLedger->availableMilliUnits($product, $store);
 
             if (! $product->is_active || ! $product->tracks_inventory) {
                 throw ValidationException::withMessages([
@@ -340,6 +355,11 @@ class ServiceJobController extends Controller
                 ]);
             }
 
+            $quantityPrecision->assertValid(
+                $product->unit->abbreviation,
+                $validated['quantity'],
+                'quantity',
+            );
             if ($stockMilliUnits < $quantityMilliUnits) {
                 throw ValidationException::withMessages([
                     'quantity' => 'There is not enough stock to record these parts.',
@@ -347,19 +367,17 @@ class ServiceJobController extends Controller
             }
 
             $quantity = $quantityMilliUnits / 1000;
-            $product->stock_on_hand = ($stockMilliUnits - $quantityMilliUnits) / 1000;
-            $product->save();
-
-            $movement = InventoryMovement::query()->create([
-                'product_id' => $product->id,
-                'movement_type' => 'service_part',
-                'quantity' => -$quantity,
-                'unit_cost' => $product->purchase_price,
-                'reference_type' => ServiceJob::class,
-                'reference_id' => $job->id,
-                'performed_by' => $request->user()->id,
-                'notes' => $validated['notes'],
-            ]);
+            $movement = $stockLedger->change(
+                $product,
+                $store,
+                -$quantityMilliUnits,
+                'service_part',
+                $request->user(),
+                $validated['notes'],
+                ServiceJob::class,
+                $job->id,
+                fromLocation: $store,
+            );
 
             $part = ServicePartUsed::query()->create([
                 'service_job_id' => $job->id,

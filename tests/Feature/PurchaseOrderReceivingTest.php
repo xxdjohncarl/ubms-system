@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
@@ -10,6 +11,7 @@ use App\Models\Role;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
+use App\Models\WarehouseLocation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -70,6 +72,41 @@ class PurchaseOrderReceivingTest extends TestCase
         $this->assertDatabaseCount('purchase_receipts', 2);
         $this->assertDatabaseCount('purchase_receipt_items', 2);
         $this->assertSame(3, InventoryMovement::query()->count());
+    }
+
+    public function test_receipt_increases_the_selected_warehouse_balance_only(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+        $supplier = $this->supplier();
+        $product = $this->productWithStock(2);
+        $warehouse = WarehouseLocation::query()->where('code', 'WH-001')->firstOrFail();
+        $store = WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->firstOrFail();
+        $order = $this->createOrder($administrator, $supplier, $product, 4);
+        $item = PurchaseOrderItem::query()->where('purchase_order_id', $order->id)->firstOrFail();
+
+        $this->actingAs($administrator)
+            ->post(route('purchasing.orders.receipts.store', $order), [
+                'location_id' => $warehouse->id,
+                'received' => [$item->id => '4'],
+            ])
+            ->assertRedirect(route('purchasing.orders.show', $order));
+
+        $this->assertSame('2.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $store->id)
+            ->value('quantity'));
+        $this->assertSame('4.000', InventoryBalance::query()
+            ->where('product_id', $product->id)
+            ->where('location_id', $warehouse->id)
+            ->value('quantity'));
+        $this->assertSame('6.000', $product->fresh()->stock_on_hand);
+        $this->assertDatabaseHas('inventory_movements', [
+            'product_id' => $product->id,
+            'movement_type' => 'purchase_receipt',
+            'from_location_id' => null,
+            'to_location_id' => $warehouse->id,
+            'quantity' => 4,
+        ]);
     }
 
     public function test_receiving_more_than_the_remaining_quantity_changes_nothing(): void
@@ -178,6 +215,11 @@ class PurchaseOrderReceivingTest extends TestCase
             'quantity' => $quantity,
             'unit_cost' => 100,
             'notes' => 'Test opening stock.',
+        ]);
+        InventoryBalance::query()->create([
+            'location_id' => WarehouseLocation::query()->where('location_type', WarehouseLocation::TYPE_STORE)->value('id'),
+            'product_id' => $product->id,
+            'quantity' => $quantity,
         ]);
 
         return $product;

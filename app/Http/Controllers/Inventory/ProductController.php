@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Brand;
 use App\Models\Category;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Unit;
+use App\Models\WarehouseLocation;
 use App\Services\Images\ProductImageOptimizer;
+use App\Services\Inventory\QuantityPrecision;
+use App\Services\Inventory\StockAdjustmentService;
+use App\Services\Inventory\StockLedger;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -82,10 +85,19 @@ class ProductController extends Controller
         return view('inventory.products.form', $this->formOptions() + ['product' => null]);
     }
 
-    public function store(Request $request, ProductImageOptimizer $imageOptimizer): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        ProductImageOptimizer $imageOptimizer,
+        StockLedger $stockLedger,
+        QuantityPrecision $quantityPrecision,
+    ): RedirectResponse {
         $validated = $this->validateProduct($request);
         $initialStock = (float) ($validated['initial_stock'] ?? 0);
+        $quantityPrecision->assertValid(
+            Unit::query()->whereKey($validated['unit_id'])->value('abbreviation'),
+            $validated['initial_stock'],
+            'initial_stock',
+        );
         $tracksInventory = (bool) ($validated['tracks_inventory'] ?? false);
         $brandName = $this->normalizeBrandName($validated['brand'] ?? null);
         unset($validated['brand']);
@@ -107,7 +119,14 @@ class ProductController extends Controller
         }
 
         try {
-            $product = DB::transaction(function () use ($validated, $initialStock, $tracksInventory, $brandName, $request): Product {
+            $product = DB::transaction(function () use (
+                $validated,
+                $initialStock,
+                $tracksInventory,
+                $brandName,
+                $request,
+                $stockLedger,
+            ): Product {
                 unset($validated['initial_stock']);
                 $validated['brand_id'] = $this->resolveBrand($brandName)?->id;
                 $product = Product::query()->create($validated + [
@@ -117,17 +136,20 @@ class ProductController extends Controller
                 ]);
 
                 if ($initialStock > 0) {
-                    $product->stock_on_hand = $initialStock;
-                    $product->save();
+                    $store = WarehouseLocation::query()
+                        ->where('location_type', WarehouseLocation::TYPE_STORE)
+                        ->lockForUpdate()
+                        ->firstOrFail();
 
-                    InventoryMovement::query()->create([
-                        'product_id' => $product->id,
-                        'movement_type' => 'opening_balance',
-                        'quantity' => $initialStock,
-                        'unit_cost' => $product->purchase_price,
-                        'performed_by' => $request->user()->id,
-                        'notes' => 'Opening stock recorded when product was created.',
-                    ]);
+                    $stockLedger->change(
+                        $product,
+                        $store,
+                        (int) round($initialStock * 1000),
+                        'opening_balance',
+                        $request->user(),
+                        'Opening stock recorded when product was created.',
+                        toLocation: $store,
+                    );
                 }
 
                 ActivityLog::query()->create([
@@ -164,9 +186,16 @@ class ProductController extends Controller
 
     public function show(Product $product): View
     {
-        $product->load(['category', 'brand', 'unit']);
+        $product->load(['category', 'brand', 'unit', 'inventoryBalances.location']);
 
-        return view('inventory.products.show', ['product' => $product]);
+        return view('inventory.products.show', [
+            'product' => $product,
+            'stockLocations' => WarehouseLocation::query()
+                ->whereIn('location_type', [WarehouseLocation::TYPE_WAREHOUSE, WarehouseLocation::TYPE_STORE])
+                ->orderBy('location_type')
+                ->orderBy('name')
+                ->get(),
+        ]);
     }
 
     public function update(Request $request, Product $product, ProductImageOptimizer $imageOptimizer): RedirectResponse
@@ -257,64 +286,34 @@ class ProductController extends Controller
             ->with('status', 'Product deleted.');
     }
 
-    public function adjustStock(Request $request, Product $product): RedirectResponse
-    {
+    public function adjustStock(
+        Request $request,
+        Product $product,
+        StockAdjustmentService $stockAdjustmentService,
+    ): RedirectResponse {
         $validated = $request->validate([
+            'location_id' => ['nullable', 'integer', 'exists:warehouse_locations,id'],
             'direction' => ['required', Rule::in(['increase', 'decrease'])],
             'quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,3'],
             'notes' => ['required', 'string', 'max:1000'],
         ]);
 
-        DB::transaction(function () use ($validated, $product, $request): void {
-            $lockedProduct = Product::query()->lockForUpdate()->findOrFail($product->id);
+        $location = isset($validated['location_id'])
+            ? WarehouseLocation::query()->findOrFail($validated['location_id'])
+            : WarehouseLocation::query()
+                ->where('location_type', WarehouseLocation::TYPE_STORE)
+                ->firstOrFail();
 
-            if (! $lockedProduct->tracks_inventory) {
-                throw ValidationException::withMessages([
-                    'quantity' => 'Inventory tracking is disabled for this product.',
-                ]);
-            }
-
-            $quantityMilliUnits = (int) round((float) $validated['quantity'] * 1000);
-            $currentMilliUnits = (int) round((float) $lockedProduct->stock_on_hand * 1000);
-            $changeMilliUnits = $validated['direction'] === 'increase'
-                ? $quantityMilliUnits
-                : -$quantityMilliUnits;
-            $newStockMilliUnits = $currentMilliUnits + $changeMilliUnits;
-
-            if ($newStockMilliUnits < 0) {
-                throw ValidationException::withMessages([
-                    'quantity' => 'The adjustment cannot reduce stock below zero.',
-                ]);
-            }
-
-            $change = $changeMilliUnits / 1000;
-            $newStock = $newStockMilliUnits / 1000;
-            $lockedProduct->stock_on_hand = $newStock;
-            $lockedProduct->save();
-
-            InventoryMovement::query()->create([
-                'product_id' => $lockedProduct->id,
-                'movement_type' => 'adjustment',
-                'quantity' => $change,
-                'unit_cost' => $lockedProduct->purchase_price,
-                'performed_by' => $request->user()->id,
-                'notes' => $validated['notes'],
-            ]);
-
-            ActivityLog::query()->create([
-                'user_id' => $request->user()->id,
-                'action' => 'inventory.stock_adjusted',
-                'subject_type' => Product::class,
-                'subject_id' => $lockedProduct->id,
-                'details' => [
-                    'quantity_change' => $change,
-                    'stock_on_hand' => $newStock,
-                    'notes' => $validated['notes'],
-                ],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-        });
+        $stockAdjustmentService->adjust(
+            $product,
+            $location,
+            $validated['direction'],
+            $validated['quantity'],
+            $request->user(),
+            $validated['notes'],
+            $request->ip(),
+            $request->userAgent(),
+        );
 
         return back()->with('status', 'Stock adjustment saved.');
     }
@@ -411,7 +410,7 @@ class ProductController extends Controller
     }
 
     /**
-     * @return array{categories: Collection, brands: Collection, units: Collection}
+     * @return array{categories: Collection, brands: Collection, units: Collection, stockLocations: Collection}
      */
     private function formOptions(): array
     {
@@ -419,6 +418,11 @@ class ProductController extends Controller
             'categories' => Category::query()->where('is_active', true)->orderBy('name')->get(),
             'brands' => Brand::query()->where('is_active', true)->orderBy('name')->get(),
             'units' => Unit::query()->orderBy('name')->get(),
+            'stockLocations' => WarehouseLocation::query()
+                ->whereIn('location_type', [WarehouseLocation::TYPE_WAREHOUSE, WarehouseLocation::TYPE_STORE])
+                ->orderBy('location_type')
+                ->orderBy('name')
+                ->get(),
         ];
     }
 }

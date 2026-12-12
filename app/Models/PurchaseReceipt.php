@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable([
     'receipt_number',
     'purchase_order_id',
+    'location_id',
     'received_by',
     'received_at',
     'notes',
@@ -24,6 +25,11 @@ class PurchaseReceipt extends Model
     public function purchaseOrder(): BelongsTo
     {
         return $this->belongsTo(PurchaseOrder::class);
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(WarehouseLocation::class, 'location_id');
     }
 
     public function items(): HasMany

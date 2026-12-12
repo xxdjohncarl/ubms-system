@@ -47,7 +47,7 @@
                                     <option value="">Choose product</option>
                                     @foreach ($products as $product)
                                         <option value="{{ $product->id }}" data-price="{{ $product->selling_price }}" @selected((string) ($item['product_id'] ?? '') === (string) $product->id)>
-                                            {{ $product->name }} · {{ $product->sku }} · ₱{{ number_format((float) $product->selling_price, 2) }}{{ $product->tracks_inventory ? ' · Stock '.number_format((float) $product->stock_on_hand, 3) : '' }}
+                                            {{ $product->name }} · {{ $product->sku }} · ₱{{ number_format((float) $product->selling_price, 2) }}{{ $product->tracks_inventory ? ' · Store stock '.number_format((float) ($product->inventoryBalances->first()?->quantity ?? 0), 3) : '' }}
                                         </option>
                                     @endforeach
                                 </select>
@@ -70,7 +70,7 @@
                                 <option value="">Choose product</option>
                                 @foreach ($products as $product)
                                     <option value="{{ $product->id }}" data-price="{{ $product->selling_price }}">
-                                        {{ $product->name }} · {{ $product->sku }} · ₱{{ number_format((float) $product->selling_price, 2) }}{{ $product->tracks_inventory ? ' · Stock '.number_format((float) $product->stock_on_hand, 3) : '' }}
+                                        {{ $product->name }} · {{ $product->sku }} · ₱{{ number_format((float) $product->selling_price, 2) }}{{ $product->tracks_inventory ? ' · Store stock '.number_format((float) ($product->inventoryBalances->first()?->quantity ?? 0), 3) : '' }}
                                     </option>
                                 @endforeach
                             </select>

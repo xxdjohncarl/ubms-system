@@ -4,13 +4,15 @@ namespace App\Http\Controllers\Purchasing;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\PurchaseReceipt;
 use App\Models\PurchaseReceiptItem;
 use App\Models\Supplier;
+use App\Models\WarehouseLocation;
+use App\Services\Inventory\QuantityPrecision;
+use App\Services\Inventory\StockLedger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -65,7 +67,7 @@ class PurchaseOrderController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, QuantityPrecision $quantityPrecision): RedirectResponse
     {
         $validated = $request->validate([
             'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
@@ -78,7 +80,7 @@ class PurchaseOrderController extends Controller
             'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
         ]);
 
-        $purchaseOrder = DB::transaction(function () use ($validated, $request): PurchaseOrder {
+        $purchaseOrder = DB::transaction(function () use ($validated, $request, $quantityPrecision): PurchaseOrder {
             $supplier = Supplier::query()->lockForUpdate()->findOrFail($validated['supplier_id']);
 
             if (! $supplier->is_active) {
@@ -89,6 +91,7 @@ class PurchaseOrderController extends Controller
 
             $products = Product::query()
                 ->whereKey(collect($validated['items'])->pluck('product_id'))
+                ->with('unit:id,name,abbreviation')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
@@ -112,6 +115,11 @@ class PurchaseOrderController extends Controller
                     ]);
                 }
 
+                $quantityPrecision->assertValid(
+                    $product->unit->abbreviation,
+                    $item['quantity'],
+                    "items.{$index}.quantity",
+                );
                 $quantityMilliUnits = (int) round((float) $item['quantity'] * 1000);
                 $unitCostCents = (int) round((float) $item['unit_cost'] * 100);
                 $lineTotalCents = (int) round($quantityMilliUnits * $unitCostCents / 1000);
@@ -176,27 +184,56 @@ class PurchaseOrderController extends Controller
             'supplier',
             'orderedBy',
             'items.product',
+            'receipts.location',
             'receipts.items.product',
             'receipts.items.purchaseOrderItem',
         ]);
 
-        return view('purchasing.orders.show', ['purchaseOrder' => $purchaseOrder]);
+        return view('purchasing.orders.show', [
+            'purchaseOrder' => $purchaseOrder,
+            'receivingLocations' => WarehouseLocation::query()
+                ->whereIn('location_type', [WarehouseLocation::TYPE_WAREHOUSE, WarehouseLocation::TYPE_STORE])
+                ->orderBy('location_type')
+                ->orderBy('name')
+                ->get(),
+        ]);
     }
 
-    public function receive(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
-    {
+    public function receive(
+        Request $request,
+        PurchaseOrder $purchaseOrder,
+        StockLedger $stockLedger,
+        QuantityPrecision $quantityPrecision,
+    ): RedirectResponse {
         $validated = $request->validate([
+            'location_id' => ['nullable', 'integer', 'exists:warehouse_locations,id'],
             'received' => ['required', 'array', 'min:1', 'max:40'],
             'received.*' => ['required', 'numeric', 'min:0', 'decimal:0,3'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        DB::transaction(function () use ($validated, $purchaseOrder, $request): void {
+        DB::transaction(function () use ($validated, $purchaseOrder, $request, $stockLedger, $quantityPrecision): void {
             $lockedOrder = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
 
             if (! in_array($lockedOrder->status, ['ordered', 'partially_received'], true)) {
                 throw ValidationException::withMessages([
                     'received' => 'This purchase order is not open for receiving.',
+                ]);
+            }
+
+            $location = isset($validated['location_id'])
+                ? WarehouseLocation::query()->lockForUpdate()->findOrFail($validated['location_id'])
+                : WarehouseLocation::query()
+                    ->where('location_type', WarehouseLocation::TYPE_STORE)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+            if (! in_array($location->location_type, [
+                WarehouseLocation::TYPE_WAREHOUSE,
+                WarehouseLocation::TYPE_STORE,
+            ], true)) {
+                throw ValidationException::withMessages([
+                    'location_id' => 'Choose a warehouse or the retail store.',
                 ]);
             }
 
@@ -248,6 +285,7 @@ class PurchaseOrderController extends Controller
             $receipt = PurchaseReceipt::query()->create([
                 'receipt_number' => 'RCV-'.now()->format('Ymd').'-'.Str::upper((string) Str::ulid()),
                 'purchase_order_id' => $lockedOrder->id,
+                'location_id' => $location->id,
                 'received_by' => $request->user()->id,
                 'received_at' => now(),
                 'notes' => $validated['notes'] ?? null,
@@ -264,9 +302,13 @@ class PurchaseOrderController extends Controller
                     ]);
                 }
 
+                $product->loadMissing('unit');
                 $quantity = $line['quantity_milli_units'] / 1000;
-                $product->stock_on_hand = ((int) round((float) $product->stock_on_hand * 1000)
-                    + $line['quantity_milli_units']) / 1000;
+                $quantityPrecision->assertValid(
+                    $product->unit->abbreviation,
+                    $quantity,
+                    "received.{$orderItem->id}",
+                );
                 $product->purchase_price = $orderItem->unit_cost;
                 $product->save();
 
@@ -282,16 +324,18 @@ class PurchaseOrderController extends Controller
                     'unit_cost' => $orderItem->unit_cost,
                 ]);
 
-                InventoryMovement::query()->create([
-                    'product_id' => $product->id,
-                    'movement_type' => 'purchase_receipt',
-                    'quantity' => $quantity,
-                    'unit_cost' => $orderItem->unit_cost,
-                    'reference_type' => PurchaseReceipt::class,
-                    'reference_id' => $receipt->id,
-                    'performed_by' => $request->user()->id,
-                    'notes' => 'Received for '.$lockedOrder->order_number.'.',
-                ]);
+                $stockLedger->change(
+                    $product,
+                    $location,
+                    $line['quantity_milli_units'],
+                    'purchase_receipt',
+                    $request->user(),
+                    'Received for '.$lockedOrder->order_number.'.',
+                    PurchaseReceipt::class,
+                    $receipt->id,
+                    toLocation: $location,
+                    unitCost: (float) $orderItem->unit_cost,
+                );
             }
 
             $lockedOrder->status = $orderItems->every(

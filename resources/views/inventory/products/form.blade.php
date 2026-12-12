@@ -88,13 +88,20 @@
         @if ($product)
             <section class="panel stock-adjust-panel" id="stock-adjustments">
                 <div class="panel-heading">
-                    <div><span class="panel-kicker">STOCK CONTROL</span><h2>Current balance</h2></div>
+                    <div><span class="panel-kicker">STOCK CONTROL</span><h2>Total stock across locations</h2></div>
                     <span class="stock-badge {{ (float) $product->stock_on_hand <= 0 ? 'stock-out' : ((float) $product->stock_on_hand <= (float) $product->reorder_level ? 'stock-low' : 'stock-ok') }}">{{ number_format((float) $product->stock_on_hand, 3) }}</span>
                 </div>
                 <p class="muted-copy">Stock is changed only through recorded movements. Adjustments are written to the inventory ledger.</p>
                 @if (auth()->user()->hasPermission('inventory.adjust') && $product->tracks_inventory)
                     <form method="POST" action="{{ route('inventory.products.adjustments.store', $product) }}" class="product-form">
                         @csrf
+                        <label>Location
+                            <select name="location_id" required>
+                                @foreach ($stockLocations as $location)
+                                    <option value="{{ $location->id }}">{{ $location->name }}</option>
+                                @endforeach
+                            </select>
+                        </label>
                         <label>Adjustment type
                             <select name="direction" required>
                                 <option value="increase">Stock In</option>
