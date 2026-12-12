@@ -337,10 +337,12 @@ class LeaveRequestWorkflowTest extends TestCase
         $this->actingAs($hrUser)->post(route('leave.holidays.store'), [
             'holiday_date' => '2026-12-25',
             'name' => 'Christmas Day',
+            'holiday_type' => 'regular',
         ])->assertRedirect(route('leave.index'));
 
         $holiday = LeaveHoliday::query()->firstOrFail();
         $this->assertSame('2026-12-25', $holiday->holiday_date->toDateString());
+        $this->assertSame('regular', $holiday->holiday_type);
 
         $this->actingAs($hrUser)->delete(route('leave.holidays.destroy', $holiday))
             ->assertRedirect(route('leave.index'));

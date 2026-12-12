@@ -100,6 +100,16 @@ class Employee extends Model
         return $this->hasMany(Payroll::class);
     }
 
+    public function documents(): HasMany
+    {
+        return $this->hasMany(EmployeeDocument::class);
+    }
+
+    public function serviceFeeEarnings(): HasMany
+    {
+        return $this->hasMany(EmployeeServiceFeeEarning::class);
+    }
+
     public function cashAdvances(): HasMany
     {
         return $this->hasMany(CashAdvance::class);

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'job_number',
@@ -68,5 +69,10 @@ class ServiceJob extends Model
     public function partsUsed(): HasMany
     {
         return $this->hasMany(ServicePartUsed::class);
+    }
+
+    public function serviceFeeEarning(): HasOne
+    {
+        return $this->hasOne(EmployeeServiceFeeEarning::class);
     }
 }

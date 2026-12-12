@@ -4,11 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\Permission;
 use App\Models\Position;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class HrEmployeeManagementTest extends TestCase
@@ -53,34 +56,217 @@ class HrEmployeeManagementTest extends TestCase
     {
         $hrUser = $this->userWithRole('hr_staff');
 
-        $this->actingAs($hrUser)->get(route('employees.create'))
-            ->assertOk()
+        $response = $this->actingAs($hrUser)->get(route('employees.create'));
+        $response->assertOk()
             ->assertSee('Middle name')
             ->assertSee('Technician')
             ->assertSee('Installer')
-            ->assertSee('Service fee per completed repair')
+            ->assertSee('id="employee-service-fee-field"', false)
             ->assertSee('Technical Services');
+        $this->assertMatchesRegularExpression(
+            '/<label id="employee-service-fee-field"[^>]*\shidden(?:\s|>)/',
+            $response->getContent(),
+        );
     }
 
     public function test_hr_can_set_an_optional_service_fee_per_completed_repair(): void
     {
         $hrUser = $this->userWithRole('hr_staff');
+        $technicianPosition = Position::query()->where('code', 'TECHNICIAN')->firstOrFail();
 
         $this->actingAs($hrUser)->post(route('employees.store'), [
             'first_name' => 'Alex',
             'last_name' => 'Technician',
+            'position_id' => $technicianPosition->id,
             'employment_type' => 'part_time',
             'status' => 'active',
             'basic_salary' => '0.00',
             'service_fee_per_completed_repair' => '1250.00',
         ])->assertRedirect();
 
+        $employee = Employee::query()->where('first_name', 'Alex')->firstOrFail();
         $this->assertDatabaseHas('employees', [
             'first_name' => 'Alex',
             'last_name' => 'Technician',
             'employment_type' => 'part_time',
             'service_fee_per_completed_repair' => '1250.00',
         ]);
+
+        $response = $this->actingAs($hrUser)->get(route('employees.edit', $employee));
+        $response->assertOk()->assertSee('id="employee-service-fee-input"', false);
+        $this->assertDoesNotMatchRegularExpression(
+            '/<label id="employee-service-fee-field"[^>]*\shidden(?:\s|>)/',
+            $response->getContent(),
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/<input id="employee-service-fee-input"[^>]*\sdisabled(?:\s|>)/',
+            $response->getContent(),
+        );
+    }
+
+    public function test_non_technicians_cannot_be_assigned_a_repair_service_fee(): void
+    {
+        $hrUser = $this->userWithRole('hr_staff');
+        $salesPosition = Position::query()->where('code', 'SALES-ASSOC')->firstOrFail();
+
+        $this->actingAs($hrUser)
+            ->from(route('employees.create'))
+            ->post(route('employees.store'), [
+                'first_name' => 'Jordan',
+                'last_name' => 'Sales',
+                'position_id' => $salesPosition->id,
+                'employment_type' => 'full_time',
+                'status' => 'active',
+                'basic_salary' => '30000.00',
+                'service_fee_per_completed_repair' => '125.00',
+            ])
+            ->assertRedirect(route('employees.create'))
+            ->assertSessionHasErrors('service_fee_per_completed_repair');
+
+        $this->assertDatabaseMissing('employees', ['first_name' => 'Jordan']);
+
+        $technicianPosition = Position::query()->where('code', 'TECHNICIAN')->firstOrFail();
+        $employee = Employee::factory()->create([
+            'position_id' => $technicianPosition->id,
+            'service_fee_per_completed_repair' => '125.00',
+        ]);
+        $this->actingAs($hrUser)->put(route('employees.update', $employee), [
+            'first_name' => $employee->first_name,
+            'last_name' => $employee->last_name,
+            'position_id' => $salesPosition->id,
+            'employment_type' => $employee->employment_type,
+            'status' => $employee->status,
+            'basic_salary' => $employee->basic_salary,
+        ])->assertRedirect();
+        $this->assertNull($employee->fresh()->service_fee_per_completed_repair);
+    }
+
+    public function test_hr_can_upload_view_download_replace_and_remove_employee_documents(): void
+    {
+        Storage::fake('local');
+        config(['filesystems.employee_document_disk' => 'local']);
+        $hrUser = $this->userWithRole('hr_staff');
+
+        $this->actingAs($hrUser)->post(route('employees.store'), [
+            'first_name' => 'Jamie',
+            'last_name' => 'Rivera',
+            'employment_type' => 'full_time',
+            'status' => 'active',
+            'basic_salary' => '18500.00',
+            'new_documents' => [
+                ['document_type' => 'resume', 'file' => UploadedFile::fake()->create('resume.pdf', 100, 'application/pdf')],
+                ['document_type' => 'valid_id', 'file' => UploadedFile::fake()->create('valid-id.pdf', 100, 'application/pdf')],
+            ],
+        ])->assertRedirect();
+
+        $employee = Employee::query()->where('first_name', 'Jamie')->firstOrFail();
+        $this->actingAs($hrUser)->put(route('employees.update', $employee), [
+            'first_name' => $employee->first_name,
+            'last_name' => $employee->last_name,
+            'employment_type' => $employee->employment_type,
+            'status' => $employee->status,
+            'basic_salary' => $employee->basic_salary,
+            'new_documents' => [
+                ['document_type' => 'employment_contract', 'file' => UploadedFile::fake()->create('contract.pdf', 100, 'application/pdf')],
+            ],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $documents = EmployeeDocument::query()->where('employee_id', $employee->id)->orderBy('id')->get();
+        $this->assertCount(3, $documents);
+        $this->assertSame('resume.pdf', $documents[0]->original_name);
+        $this->assertSame('resume', $documents[0]->document_type);
+        Storage::disk('local')->assertExists($documents[0]->file_path);
+        $this->actingAs($hrUser)->get(route('employees.edit', $employee))
+            ->assertOk()
+            ->assertSee('Resume or CV')
+            ->assertSee($documents[0]->uploaded_at->format('M j, Y'));
+
+        $this->actingAs($hrUser)
+            ->get(route('employees.documents.view', [$employee, $documents[0]]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $this->actingAs($hrUser)
+            ->get(route('employees.documents.download', [$employee, $documents[0]]))
+            ->assertDownload('resume.pdf');
+
+        $oldPath = $documents[0]->file_path;
+        $this->actingAs($hrUser)->put(route('employees.documents.replace', [$employee, $documents[0]]), [
+            'document_type' => 'certificate',
+            'file' => UploadedFile::fake()->create('updated-certificate.pdf', 100, 'application/pdf'),
+        ])->assertRedirect();
+
+        $documents[0]->refresh();
+        $this->assertSame('certificate', $documents[0]->document_type);
+        $this->assertSame('updated-certificate.pdf', $documents[0]->original_name);
+        Storage::disk('local')->assertMissing($oldPath);
+        Storage::disk('local')->assertExists($documents[0]->file_path);
+
+        $this->actingAs($hrUser)
+            ->delete(route('employees.documents.destroy', [$employee, $documents[1]]))
+            ->assertRedirect();
+        $this->assertDatabaseMissing('employee_documents', ['id' => $documents[1]->id]);
+        Storage::disk('local')->assertMissing($documents[1]->file_path);
+    }
+
+    public function test_employee_documents_require_manage_permission_and_reject_oversized_files(): void
+    {
+        Storage::fake('local');
+        config(['filesystems.employee_document_disk' => 'local']);
+        $hrUser = $this->userWithRole('hr_staff');
+        $employee = Employee::factory()->create();
+
+        $this->actingAs($hrUser)
+            ->from(route('employees.create'))
+            ->post(route('employees.store'), [
+                'first_name' => 'Large',
+                'last_name' => 'Upload',
+                'employment_type' => 'full_time',
+                'status' => 'active',
+                'basic_salary' => '18000.00',
+                'new_documents' => [
+                    ['document_type' => 'resume', 'file' => UploadedFile::fake()->create('oversized.pdf', 10241, 'application/pdf')],
+                ],
+            ])
+            ->assertRedirect(route('employees.create'))
+            ->assertSessionHasErrors('new_documents.0.file');
+
+        $this->assertDatabaseCount('employee_documents', 0);
+
+        $this->actingAs($hrUser)
+            ->from(route('employees.create'))
+            ->post(route('employees.store'), [
+                'first_name' => 'Invalid',
+                'last_name' => 'Extension',
+                'employment_type' => 'full_time',
+                'status' => 'active',
+                'basic_salary' => '18000.00',
+                'new_documents' => [
+                    ['document_type' => 'resume', 'file' => UploadedFile::fake()->create('payload.exe', 100, 'application/x-msdownload')],
+                ],
+            ])
+            ->assertRedirect(route('employees.create'))
+            ->assertSessionHasErrors('new_documents.0.file');
+
+        $this->assertDatabaseCount('employee_documents', 0);
+
+        $documentViewerRole = Role::query()->create(['name' => 'document_viewer', 'label' => 'Document Viewer']);
+        $documentViewerRole->permissions()->attach(Permission::query()->where('name', 'employees.view')->firstOrFail());
+        $viewer = User::factory()->create();
+        $viewer->roles()->attach($documentViewerRole);
+        $document = EmployeeDocument::query()->create([
+            'employee_id' => $employee->id,
+            'document_type' => 'resume',
+            'original_name' => 'private.pdf',
+            'file_path' => 'employees/'.$employee->id.'/private.pdf',
+            'mime_type' => 'application/pdf',
+            'size_bytes' => 100,
+            'uploaded_by' => $hrUser->id,
+            'uploaded_at' => now(),
+        ]);
+
+        $this->actingAs($viewer)
+            ->get(route('employees.documents.download', [$employee, $document]))
+            ->assertForbidden();
     }
 
     public function test_employee_manager_without_payroll_permission_cannot_set_service_fee(): void

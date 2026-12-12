@@ -14,6 +14,16 @@ use Illuminate\Support\Facades\Cache;
 ])]
 class SystemSetting extends Model
 {
+    public static function attendanceGracePeriodMinutes(): int
+    {
+        $policy = static::query()
+            ->where('group', 'attendance')
+            ->where('key', 'policy')
+            ->first()?->value ?? [];
+
+        return max(0, (int) ($policy['grace_period_minutes'] ?? 0));
+    }
+
     /**
      * @return array{company_name: string, contact_email: string, contact_phone: string, address: string, receipt_footer: string}
      */

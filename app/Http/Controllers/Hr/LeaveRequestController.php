@@ -66,6 +66,7 @@ class LeaveRequestController extends Controller
             'holidays' => $canManage
                 ? LeaveHoliday::query()->orderBy('holiday_date')->get()
                 : collect(),
+            'holidayTypes' => LeaveHoliday::types(),
             'canRequest' => $canRequest,
             'canReviewManager' => $canReviewManager,
             'canManage' => $canManage,

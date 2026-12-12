@@ -49,6 +49,8 @@ services:
         value: local
       - key: PRODUCT_IMAGE_DISK
         value: supabase
+      - key: EMPLOYEE_DOCUMENT_DISK
+        value: supabase
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY

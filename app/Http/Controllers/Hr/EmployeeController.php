@@ -6,18 +6,22 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\Position;
 use App\Models\User;
 use App\Models\WorkSchedule;
+use App\Services\Hr\EmployeeDocumentStorage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class EmployeeController extends Controller
 {
@@ -66,42 +70,54 @@ class EmployeeController extends Controller
         return view('employees.form', $this->formData($request, null));
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, EmployeeDocumentStorage $documentStorage): RedirectResponse
     {
         $validated = $this->validateEmployee($request);
         $canManageSalary = $request->user()->hasPermission('payroll.manage');
         $workSchedules = $validated['work_schedules'] ?? null;
+        $newDocuments = array_values(array_filter(
+            $validated['new_documents'] ?? [],
+            fn (array $document): bool => ($document['file'] ?? null) instanceof UploadedFile,
+        ));
         unset($validated['work_schedules']);
+        unset($validated['new_documents']);
 
         if (! $canManageSalary) {
             unset($validated['basic_salary']);
-            unset($validated['service_fee_per_completed_repair']);
         }
 
-        $employee = DB::transaction(function () use ($validated, $request, $canManageSalary, $workSchedules): Employee {
-            $employee = Employee::query()->create($validated + [
-                'employee_number' => 'TMP-'.Str::uuid(),
-                'basic_salary' => $canManageSalary ? $validated['basic_salary'] : 0,
-            ]);
-            $employee->employee_number = 'EMP-'.str_pad((string) $employee->id, 5, '0', STR_PAD_LEFT);
-            $employee->save();
+        $storedPaths = [];
+        try {
+            $employee = DB::transaction(function () use ($validated, $request, $canManageSalary, $workSchedules, $newDocuments, $documentStorage, &$storedPaths): Employee {
+                $employee = Employee::query()->create($validated + [
+                    'employee_number' => 'TMP-'.Str::uuid(),
+                    'basic_salary' => $canManageSalary ? $validated['basic_salary'] : 0,
+                ]);
+                $employee->employee_number = 'EMP-'.str_pad((string) $employee->id, 5, '0', STR_PAD_LEFT);
+                $employee->save();
 
-            if (is_array($workSchedules)) {
-                $this->syncWorkSchedules($employee, $workSchedules);
-            }
+                if (is_array($workSchedules)) {
+                    $this->syncWorkSchedules($employee, $workSchedules);
+                }
 
-            ActivityLog::query()->create([
-                'user_id' => $request->user()->id,
-                'action' => 'hr.employee_created',
-                'subject_type' => Employee::class,
-                'subject_id' => $employee->id,
-                'details' => ['employee_number' => $employee->employee_number],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
+                $documentStorage->storeMany($employee, $newDocuments, $request->user(), $storedPaths);
 
-            return $employee;
-        });
+                ActivityLog::query()->create([
+                    'user_id' => $request->user()->id,
+                    'action' => 'hr.employee_created',
+                    'subject_type' => Employee::class,
+                    'subject_id' => $employee->id,
+                    'details' => ['employee_number' => $employee->employee_number],
+                    'ip_address' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                ]);
+
+                return $employee;
+            });
+        } catch (Throwable $exception) {
+            $documentStorage->deleteStoredPaths($storedPaths);
+            throw $exception;
+        }
 
         return redirect()
             ->route('employees.edit', $employee)
@@ -113,36 +129,48 @@ class EmployeeController extends Controller
         return view('employees.form', $this->formData($request, $employee));
     }
 
-    public function update(Request $request, Employee $employee): RedirectResponse
+    public function update(Request $request, Employee $employee, EmployeeDocumentStorage $documentStorage): RedirectResponse
     {
         $validated = $this->validateEmployee($request, $employee);
         $canManageSalary = $request->user()->hasPermission('payroll.manage');
         $workSchedules = $validated['work_schedules'] ?? null;
+        $newDocuments = array_values(array_filter(
+            $validated['new_documents'] ?? [],
+            fn (array $document): bool => ($document['file'] ?? null) instanceof UploadedFile,
+        ));
         unset($validated['work_schedules']);
+        unset($validated['new_documents']);
 
         if (! $canManageSalary) {
             unset($validated['basic_salary']);
-            unset($validated['service_fee_per_completed_repair']);
         }
 
-        DB::transaction(function () use ($validated, $employee, $request, $workSchedules): void {
-            $lockedEmployee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
-            $lockedEmployee->update($validated);
+        $storedPaths = [];
+        try {
+            DB::transaction(function () use ($validated, $employee, $request, $workSchedules, $newDocuments, $documentStorage, &$storedPaths): void {
+                $lockedEmployee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+                $lockedEmployee->update($validated);
 
-            if (is_array($workSchedules)) {
-                $this->syncWorkSchedules($lockedEmployee, $workSchedules);
-            }
+                if (is_array($workSchedules)) {
+                    $this->syncWorkSchedules($lockedEmployee, $workSchedules);
+                }
 
-            ActivityLog::query()->create([
-                'user_id' => $request->user()->id,
-                'action' => 'hr.employee_updated',
-                'subject_type' => Employee::class,
-                'subject_id' => $lockedEmployee->id,
-                'details' => ['employee_number' => $lockedEmployee->employee_number],
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-        });
+                $documentStorage->storeMany($lockedEmployee, $newDocuments, $request->user(), $storedPaths);
+
+                ActivityLog::query()->create([
+                    'user_id' => $request->user()->id,
+                    'action' => 'hr.employee_updated',
+                    'subject_type' => Employee::class,
+                    'subject_id' => $lockedEmployee->id,
+                    'details' => ['employee_number' => $lockedEmployee->employee_number],
+                    'ip_address' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                ]);
+            });
+        } catch (Throwable $exception) {
+            $documentStorage->deleteStoredPaths($storedPaths);
+            throw $exception;
+        }
 
         return back()->with('status', 'Employee profile updated.');
     }
@@ -176,14 +204,32 @@ class EmployeeController extends Controller
             'work_schedules.*.starts_at' => ['nullable', 'date_format:H:i'],
             'work_schedules.*.ends_at' => ['nullable', 'date_format:H:i'],
             'work_schedules.*.break_minutes' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            'new_documents' => ['nullable', 'array'],
+            'new_documents.*' => ['array:document_type,file'],
+            'new_documents.*.document_type' => ['nullable', 'required_with:new_documents.*.file', Rule::in(array_keys(EmployeeDocument::types()))],
+            'new_documents.*.file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,docx', 'extensions:pdf,jpg,jpeg,png,docx', 'max:10240'],
         ];
 
         if ($request->user()->hasPermission('payroll.manage')) {
             $rules['basic_salary'] = ['required', 'numeric', 'min:0', 'decimal:0,2'];
-            $rules['service_fee_per_completed_repair'] = ['nullable', 'numeric', 'min:0', 'decimal:0,2'];
+            $rules['service_fee_per_completed_repair'] = ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'];
         }
 
         $validated = $request->validate($rules);
+        $positionCode = isset($validated['position_id'])
+            ? Position::query()->whereKey($validated['position_id'])->value('code')
+            : null;
+        $serviceFee = $validated['service_fee_per_completed_repair'] ?? null;
+
+        if ($serviceFee !== null && $positionCode !== 'TECHNICIAN') {
+            throw ValidationException::withMessages([
+                'service_fee_per_completed_repair' => 'A repair service fee can only be assigned to an employee with the Technician position.',
+            ]);
+        }
+
+        if ($positionCode !== 'TECHNICIAN') {
+            $validated['service_fee_per_completed_repair'] = null;
+        }
 
         if (($validated['user_id'] ?? null) !== null
             && (int) $validated['user_id'] === (int) ($validated['manager_user_id'] ?? 0)) {
@@ -218,7 +264,10 @@ class EmployeeController extends Controller
      */
     private function formData(Request $request, ?Employee $employee): array
     {
-        $employee?->loadMissing('workSchedules');
+        $employee?->loadMissing([
+            'workSchedules',
+            'documents' => fn ($query) => $query->orderByDesc('uploaded_at')->orderByDesc('id'),
+        ]);
         $today = now()->toDateString();
         $workSchedulesByWeekday = ($employee?->workSchedules ?? collect())
             ->filter(fn (WorkSchedule $schedule): bool => ($schedule->effective_from === null || $schedule->effective_from->toDateString() <= $today)
@@ -229,6 +278,7 @@ class EmployeeController extends Controller
 
         return [
             'employee' => $employee,
+            'documentTypes' => EmployeeDocument::types(),
             'departments' => Department::query()->where('is_active', true)->orderBy('name')->get(),
             'positions' => Position::query()->where('is_active', true)->orderBy('title')->get(),
             'userAccounts' => User::query()

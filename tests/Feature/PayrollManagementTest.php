@@ -2,12 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
 use App\Models\CashAdvance;
+use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\EmployeeServiceFeeEarning;
 use App\Models\Payroll;
 use App\Models\PayrollPeriod;
+use App\Models\Position;
 use App\Models\Role;
+use App\Models\ServiceJob;
 use App\Models\User;
+use App\Models\WorkSchedule;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -106,9 +113,9 @@ class PayrollManagementTest extends TestCase
 
         $period = PayrollPeriod::query()->whereDate('starts_on', '2026-03-01')->firstOrFail();
         $payroll = Payroll::query()->where('payroll_period_id', $period->id)->firstOrFail();
+        $this->assignWeekdayScheduleAndAttendance($employee, '2026-03-01', '2026-03-15');
 
         $this->actingAs($hrUser)->put(route('payroll.update', $payroll), [
-            'overtime_pay' => '1000.00',
             'holiday_pay' => '500.00',
             'allowances' => '250.00',
             'manual_deductions' => '100.00',
@@ -116,9 +123,9 @@ class PayrollManagementTest extends TestCase
         ])->assertRedirect();
 
         $payroll->refresh();
-        $this->assertSame('16750.00', $payroll->gross_pay);
-        $this->assertSame('2591.25', $payroll->deductions);
-        $this->assertSame('14158.75', $payroll->net_pay);
+        $this->assertSame('15750.00', $payroll->gross_pay);
+        $this->assertSame('2441.25', $payroll->deductions);
+        $this->assertSame('13308.75', $payroll->net_pay);
         $this->assertSame('1990.00', $payroll->employer_contributions);
 
         $this->actingAs($hrUser)->post(route('payroll.paid', $payroll))->assertRedirect();
@@ -145,7 +152,7 @@ class PayrollManagementTest extends TestCase
         $this->actingAs($hrUser)
             ->get(route('payroll.index', ['year' => 2026, 'period_id' => $period->id]))
             ->assertOk()
-            ->assertSee('₱14,158.75')
+            ->assertSee('₱13,308.75')
             ->assertSee('₱2,500.00');
     }
 
@@ -277,6 +284,99 @@ class PayrollManagementTest extends TestCase
         $this->assertSame('96825.42', $topBracketPayroll->details()->where('component_type', 'income_tax')->firstOrFail()->amount);
     }
 
+    public function test_completed_repair_fees_are_added_to_a_draft_payroll_only_once(): void
+    {
+        $hrUser = $this->userWithRole('hr_staff');
+        $employee = Employee::factory()->create([
+            'position_id' => Position::query()->where('code', 'TECHNICIAN')->value('id'),
+            'basic_salary' => '30000.00',
+            'service_fee_per_completed_repair' => '125.00',
+        ]);
+
+        $this->actingAs($hrUser)->post(route('payroll.periods.store'), [
+            'starts_on' => '2026-02-01',
+            'ends_on' => '2026-02-15',
+        ])->assertRedirect();
+
+        $period = PayrollPeriod::query()->whereDate('starts_on', '2026-02-01')->firstOrFail();
+        $payroll = Payroll::query()
+            ->where('payroll_period_id', $period->id)
+            ->where('employee_id', $employee->id)
+            ->firstOrFail();
+        $this->assignWeekdayScheduleAndAttendance($employee, '2026-02-01', '2026-02-15');
+        $customer = Customer::query()->create([
+            'customer_number' => 'CUS-FEE-001',
+            'name' => 'Repair Fee Customer',
+        ]);
+        $job = ServiceJob::query()->create([
+            'job_number' => 'JOB-FEE-001',
+            'customer_id' => $customer->id,
+            'device_type' => 'Laptop',
+            'reported_problem' => 'Power failure.',
+            'requested_service' => 'Repair power circuit.',
+            'service_price' => '500.00',
+            'status' => 'completed',
+            'payment_status' => 'unpaid',
+            'completed_at' => '2026-02-10 12:00:00',
+        ]);
+        $earning = EmployeeServiceFeeEarning::query()->create([
+            'service_job_id' => $job->id,
+            'employee_id' => $employee->id,
+            'amount' => '125.00',
+            'completed_at' => $job->completed_at,
+            'recorded_by' => $hrUser->id,
+        ]);
+
+        $this->actingAs($hrUser)
+            ->get(route('payroll.edit', $payroll))
+            ->assertOk()
+            ->assertSee('₱125.00')
+            ->assertSee($job->job_number);
+
+        $this->actingAs($hrUser)
+            ->from(route('payroll.edit', $payroll))
+            ->post(route('payroll.paid', $payroll))
+            ->assertRedirect(route('payroll.edit', $payroll))
+            ->assertSessionHasErrors('payroll');
+        $this->assertSame('unpaid', $payroll->fresh()->payment_status);
+
+        $this->actingAs($hrUser)->put(route('payroll.update', $payroll), [
+            'overtime_pay' => '0.00',
+            'holiday_pay' => '0.00',
+            'allowances' => '0.00',
+            'manual_deductions' => '0.00',
+        ])->assertRedirect();
+
+        $payroll->refresh();
+        $this->assertSame('125.00', $payroll->service_fees);
+        $this->assertSame('15125.00', $payroll->gross_pay);
+        $this->assertSame($payroll->id, $earning->fresh()->payroll_id);
+        $this->assertSame(1, $payroll->details()->where('description', 'Repair service fee · '.$job->job_number)->count());
+
+        $this->actingAs($hrUser)->put(route('payroll.update', $payroll), [
+            'overtime_pay' => '0.00',
+            'holiday_pay' => '0.00',
+            'allowances' => '0.00',
+            'manual_deductions' => '0.00',
+        ])->assertRedirect();
+        $this->assertSame('125.00', $payroll->fresh()->service_fees);
+        $this->assertSame(1, $payroll->details()->where('description', 'Repair service fee · '.$job->job_number)->count());
+
+        $this->actingAs($hrUser)->post(route('payroll.paid', $payroll))->assertRedirect();
+
+        $this->actingAs($hrUser)->post(route('payroll.periods.store'), [
+            'starts_on' => '2026-02-16',
+            'ends_on' => '2026-02-28',
+        ])->assertRedirect();
+        $nextPeriod = PayrollPeriod::query()->whereDate('starts_on', '2026-02-16')->firstOrFail();
+        $nextPayroll = Payroll::query()
+            ->where('payroll_period_id', $nextPeriod->id)
+            ->where('employee_id', $employee->id)
+            ->firstOrFail();
+        $this->assertSame('0.00', $nextPayroll->service_fees);
+        $this->assertDatabaseCount('employee_service_fee_earnings', 1);
+    }
+
     public function test_payroll_period_is_rejected_when_statutory_deductions_exceed_cutoff_pay(): void
     {
         $hrUser = $this->userWithRole('hr_staff');
@@ -306,6 +406,7 @@ class PayrollManagementTest extends TestCase
         ])->assertRedirect();
 
         $payroll = Payroll::query()->where('employee_id', $employee->id)->firstOrFail();
+        $this->assignWeekdayScheduleAndAttendance($employee, '2026-05-01', '2026-05-15');
         $payroll->details()->delete();
         $payroll->update([
             'deductions' => '0.00',
@@ -332,6 +433,11 @@ class PayrollManagementTest extends TestCase
             'manual_deductions' => '0.00',
         ])->assertRedirect();
 
+        $summary = $payroll->details()
+            ->where('component_type', 'attendance_summary')
+            ->firstOrFail()
+            ->calculation_data;
+        $this->assertSame(11, $summary['worked_days']);
         $this->actingAs($hrUser)->post(route('payroll.paid', $payroll))->assertRedirect();
         $this->assertSame('paid', $payroll->fresh()->payment_status);
         $this->assertSame('1990.00', $payroll->fresh()->employer_contributions);
@@ -378,5 +484,34 @@ class PayrollManagementTest extends TestCase
         $user->roles()->attach($role);
 
         return $user;
+    }
+
+    private function assignWeekdayScheduleAndAttendance(Employee $employee, string $startsOn, string $endsOn): void
+    {
+        foreach (range(1, 5) as $weekday) {
+            WorkSchedule::query()->create([
+                'employee_id' => $employee->id,
+                'weekday' => $weekday,
+                'starts_at' => '09:00:00',
+                'ends_at' => '17:00:00',
+                'break_minutes' => 60,
+                'effective_from' => $startsOn,
+            ]);
+        }
+
+        for ($date = Carbon::parse($startsOn); $date->lessThanOrEqualTo(Carbon::parse($endsOn)); $date->addDay()) {
+            if ($date->isoWeekday() > 5) {
+                continue;
+            }
+
+            Attendance::query()->create([
+                'employee_id' => $employee->id,
+                'attendance_date' => $date->toDateString(),
+                'time_in' => $date->copy()->setTime(9, 0),
+                'time_out' => $date->copy()->setTime(17, 0),
+                'break_minutes' => 60,
+                'status' => 'present',
+            ]);
+        }
     }
 }

@@ -13,6 +13,7 @@ use App\Models\ServiceJobUpdate;
 use App\Models\ServicePartUsed;
 use App\Models\User;
 use App\Models\WarehouseLocation;
+use App\Services\Hr\EmployeeServiceFeeAccrual;
 use App\Services\Inventory\QuantityPrecision;
 use App\Services\Inventory\StockLedger;
 use App\Services\ServiceJobBillingService;
@@ -264,14 +265,14 @@ class ServiceJobController extends Controller
         return back()->with('status', 'Technician assigned.');
     }
 
-    public function update(Request $request, ServiceJob $serviceJob): RedirectResponse
+    public function update(Request $request, ServiceJob $serviceJob, EmployeeServiceFeeAccrual $serviceFeeAccrual): RedirectResponse
     {
         $validated = $request->validate([
             'status' => ['required', Rule::in(['pending', 'diagnosed', 'in_progress', 'waiting_for_parts', 'completed', 'cancelled'])],
             'notes' => ['required', 'string', 'max:2000'],
         ]);
 
-        DB::transaction(function () use ($validated, $serviceJob, $request): void {
+        DB::transaction(function () use ($validated, $serviceJob, $request, $serviceFeeAccrual): void {
             $job = ServiceJob::query()->lockForUpdate()->findOrFail($serviceJob->id);
             $this->authorizeJobAccess($job, $request->user());
             $allowedNextStatuses = [
@@ -291,11 +292,16 @@ class ServiceJobController extends Controller
                 ]);
             }
 
+            $wasCompleted = $job->status === 'completed';
             $job->status = $validated['status'];
             if ($job->status === 'completed' && $job->completed_at === null) {
                 $job->completed_at = now();
             }
             $job->save();
+
+            if (! $wasCompleted && $job->status === 'completed') {
+                $serviceFeeAccrual->recordCompletedRepair($job, $request->user());
+            }
 
             ServiceJobUpdate::query()->create([
                 'service_job_id' => $job->id,

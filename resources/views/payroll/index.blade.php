@@ -35,6 +35,7 @@
         <article><span>Gross payroll · {{ $year }}</span><strong>₱{{ number_format((float) $analytics->gross_total, 2) }}</strong></article>
         <article><span>Total deductions</span><strong>₱{{ number_format((float) $analytics->deductions_total, 2) }}</strong></article>
         <article><span>Net payroll</span><strong>₱{{ number_format((float) $analytics->net_total, 2) }}</strong></article>
+        <article><span>Technician service fees</span><strong>₱{{ number_format((float) $analytics->service_fees_total, 2) }}</strong></article>
         <article><span>Employer contributions</span><strong>₱{{ number_format((float) $analytics->employer_contributions_total, 2) }}</strong></article>
         <article><span>Net paid</span><strong>₱{{ number_format((float) $analytics->paid_total, 2) }}</strong><small>{{ number_format((int) $analytics->paid_count) }} paid · {{ number_format((int) $analytics->unpaid_count) }} unpaid</small></article>
         <article><span>Outstanding cash advances</span><strong>₱{{ number_format((float) $outstandingAdvances, 2) }}</strong></article>
@@ -91,7 +92,7 @@
         <div class="table-scroll">
             <table class="data-table payroll-table">
                 <thead>
-                    <tr><th>Period</th><th>Pay date</th><th>Employees</th><th>Gross</th><th>Deductions</th><th>Employer contributions</th><th>Net pay</th><th>Paid</th></tr>
+                    <tr><th>Period</th><th>Pay date</th><th>Employees</th><th>Gross</th><th>Service fees</th><th>Deductions</th><th>Employer contributions</th><th>Net pay</th><th>Paid</th></tr>
                 </thead>
                 <tbody>
                     @forelse ($periods as $period)
@@ -100,13 +101,14 @@
                             <td>{{ $period->pay_date?->format('M j, Y') ?? 'Not set' }}</td>
                             <td>{{ $period->employee_count }}</td>
                             <td>₱{{ number_format((float) $period->gross_total, 2) }}</td>
+                            <td>₱{{ number_format((float) $period->service_fees_total, 2) }}</td>
                             <td>₱{{ number_format((float) $period->deductions_total, 2) }}</td>
                             <td>₱{{ number_format((float) $period->employer_contributions_total, 2) }}</td>
                             <td><strong>₱{{ number_format((float) $period->net_total, 2) }}</strong></td>
                             <td><span class="status-badge {{ $period->paid_count === $period->employee_count && $period->employee_count > 0 ? 'status-active' : 'status-inactive' }}">{{ $period->paid_count }} / {{ $period->employee_count }}</span></td>
                         </tr>
                     @empty
-                        <tr><td class="table-empty" colspan="8">No payroll periods have been generated for {{ $year }}. Create a period to calculate payroll from employee salary records.</td></tr>
+                        <tr><td class="table-empty" colspan="9">No payroll periods have been generated for {{ $year }}. Create a period to calculate payroll from employee salary records.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -137,7 +139,7 @@
             <div class="table-scroll">
                 <table class="data-table payroll-table">
                     <thead>
-                        <tr><th>Employee</th><th>Basic pay</th><th>Overtime</th><th>Holiday</th><th>Allowances</th><th>Gross</th><th>Deductions</th><th>Employer contributions</th><th>Net pay</th><th>Status</th>@if ($canManage)<th>Action</th>@endif</tr>
+                        <tr><th>Employee</th><th>Basic pay</th><th>Overtime</th><th>Holiday</th><th>Allowances</th><th>Service fees</th><th>Gross</th><th>Attendance deductions</th><th>Deductions</th><th>Employer contributions</th><th>Net pay</th><th>Status</th><th>Action</th></tr>
                     </thead>
                     <tbody>
                         @forelse ($payrolls as $payroll)
@@ -147,23 +149,22 @@
                                 <td>₱{{ number_format((float) $payroll->overtime_pay, 2) }}</td>
                                 <td>₱{{ number_format((float) $payroll->holiday_pay, 2) }}</td>
                                 <td>₱{{ number_format((float) $payroll->allowances, 2) }}</td>
+                                <td>₱{{ number_format((float) $payroll->service_fees, 2) }}</td>
                                 <td>₱{{ number_format((float) $payroll->gross_pay, 2) }}</td>
+                                <td>₱{{ number_format((float) $payroll->details->where('component_type', 'attendance_deduction')->sum('amount'), 2) }}</td>
                                 <td>₱{{ number_format((float) $payroll->deductions, 2) }}</td>
                                 <td>₱{{ number_format((float) $payroll->employer_contributions, 2) }}</td>
                                 <td><strong>₱{{ number_format((float) $payroll->net_pay, 2) }}</strong></td>
                                 <td><span class="status-badge {{ $payroll->payment_status === 'paid' ? 'status-active' : 'status-inactive' }}">{{ ucfirst($payroll->payment_status) }}</span></td>
-                                @if ($canManage)
-                                    <td>
-                                        @if ($payroll->payment_status === 'unpaid' && $selectedPeriod->status === 'draft')
-                                            <a class="table-action" href="{{ route('payroll.edit', $payroll) }}">Review / pay</a>
-                                        @else
-                                            <span class="muted">Complete</span>
-                                        @endif
-                                    </td>
-                                @endif
+                                <td>
+                                    <a class="table-action" href="{{ route('payroll.payslip', $payroll) }}">Payslip</a>
+                                    @if ($canManage && $payroll->payment_status === 'unpaid' && $selectedPeriod->status === 'draft')
+                                        <a class="table-action" href="{{ route('payroll.edit', $payroll) }}">Review / pay</a>
+                                    @endif
+                                </td>
                             </tr>
                         @empty
-                            <tr><td class="table-empty" colspan="{{ $canManage ? 11 : 10 }}">No payroll entries in this period.</td></tr>
+                            <tr><td class="table-empty" colspan="13">No payroll entries in this period.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

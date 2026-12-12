@@ -8,6 +8,7 @@
             <p class="eyebrow">HR &amp; ATTENDANCE</p>
             <h1>Attendance register</h1>
             <p>Review and record daily attendance by employee.</p>
+            <p class="muted-copy">Payroll calculates lateness and undertime from time punches and the assigned schedule; only approved overtime requests are paid.</p>
         </div>
     </section>
 

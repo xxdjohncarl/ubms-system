@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'overtime_pay',
     'holiday_pay',
     'allowances',
+    'service_fees',
     'gross_pay',
     'deductions',
     'net_pay',
@@ -32,6 +33,7 @@ class Payroll extends Model
             'overtime_pay' => 'decimal:2',
             'holiday_pay' => 'decimal:2',
             'allowances' => 'decimal:2',
+            'service_fees' => 'decimal:2',
             'gross_pay' => 'decimal:2',
             'deductions' => 'decimal:2',
             'net_pay' => 'decimal:2',
@@ -53,6 +55,11 @@ class Payroll extends Model
     public function details(): HasMany
     {
         return $this->hasMany(PayrollDetail::class);
+    }
+
+    public function serviceFeeEarnings(): HasMany
+    {
+        return $this->hasMany(EmployeeServiceFeeEarning::class);
     }
 
     public function cashAdvanceRepayments(): HasMany

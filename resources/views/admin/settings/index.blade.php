@@ -45,6 +45,17 @@
                     <textarea name="address" rows="3" maxlength="500">{{ old('address', $companyProfile['address']) }}</textarea>
                 </label>
             </div>
+            <div class="panel-heading">
+                <div>
+                    <h2>Attendance policy</h2>
+                    <p>Grace minutes after the scheduled start time before lateness is deducted from payroll.</p>
+                </div>
+            </div>
+            <div class="form-grid">
+                <label>Attendance grace period (minutes)
+                    <input type="number" name="attendance_grace_minutes" min="0" max="120" step="1" value="{{ old('attendance_grace_minutes', $attendanceGracePeriodMinutes) }}" required>
+                </label>
+            </div>
             <button class="button button-primary" type="submit">Save company settings</button>
         </form>
     </section>

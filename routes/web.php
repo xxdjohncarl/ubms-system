@@ -15,6 +15,7 @@ use App\Http\Controllers\Finance\ReportController as FinanceReportController;
 use App\Http\Controllers\Finance\SalesRevenueController;
 use App\Http\Controllers\Hr\AttendanceController;
 use App\Http\Controllers\Hr\EmployeeController;
+use App\Http\Controllers\Hr\EmployeeDocumentController;
 use App\Http\Controllers\Hr\LeaveConfigurationController;
 use App\Http\Controllers\Hr\LeaveRequestController;
 use App\Http\Controllers\Hr\PayrollController;
@@ -200,6 +201,18 @@ Route::middleware(['auth', 'permission:employees.manage'])
         Route::post('/', [EmployeeController::class, 'store'])->name('store');
         Route::get('/{employee}/edit', [EmployeeController::class, 'edit'])->name('edit');
         Route::put('/{employee}', [EmployeeController::class, 'update'])->name('update');
+        Route::get('/{employee}/documents/{document}/view', [EmployeeDocumentController::class, 'view'])
+            ->whereNumber('document')
+            ->name('documents.view');
+        Route::get('/{employee}/documents/{document}/download', [EmployeeDocumentController::class, 'download'])
+            ->whereNumber('document')
+            ->name('documents.download');
+        Route::put('/{employee}/documents/{document}', [EmployeeDocumentController::class, 'replace'])
+            ->whereNumber('document')
+            ->name('documents.replace');
+        Route::delete('/{employee}/documents/{document}', [EmployeeDocumentController::class, 'destroy'])
+            ->whereNumber('document')
+            ->name('documents.destroy');
     });
 
 Route::middleware(['auth', 'permission:attendance.view'])
@@ -236,9 +249,15 @@ Route::middleware(['auth', 'permission:leave.manage'])
         Route::put('/types/{leaveType}', [LeaveConfigurationController::class, 'updateType'])->name('types.update');
         Route::post('/balances', [LeaveConfigurationController::class, 'storeBalance'])->name('balances.store');
         Route::post('/holidays', [LeaveConfigurationController::class, 'storeHoliday'])->name('holidays.store');
+        Route::put('/holidays/{leaveHoliday}', [LeaveConfigurationController::class, 'updateHoliday'])
+            ->name('holidays.update');
         Route::delete('/holidays/{leaveHoliday}', [LeaveConfigurationController::class, 'destroyHoliday'])
             ->name('holidays.destroy');
     });
+
+Route::get('/hr/payroll/{payroll}/payslip', [PayrollController::class, 'payslip'])
+    ->middleware('auth')
+    ->name('payroll.payslip');
 
 Route::middleware(['auth', 'permission:payroll.view'])
     ->prefix('/hr/payroll')

@@ -271,17 +271,38 @@
                 <div class="form-grid">
                     <label>Holiday date<input type="date" name="holiday_date" required></label>
                     <label>Holiday name<input name="name" maxlength="160" required></label>
+                    <label>Holiday classification
+                        <select name="holiday_type" required>
+                            <option value="">Choose classification</option>
+                            @foreach ($holidayTypes as $type => $label)
+                                <option value="{{ $type }}">{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </label>
                 </div>
                 <button class="button button-secondary" type="submit">Add holiday</button>
             </form>
             <div class="table-scroll">
                 <table class="data-table">
-                    <thead><tr><th>Date</th><th>Holiday</th><th></th></tr></thead>
+                    <thead><tr><th>Date</th><th>Holiday</th><th>Classification</th><th></th></tr></thead>
                     <tbody>
                         @forelse ($holidays as $holiday)
                             <tr>
                                 <td>{{ $holiday->holiday_date->format('M j, Y') }}</td>
                                 <td>{{ $holiday->name }}</td>
+                                <td>
+                                    <form method="POST" action="{{ route('leave.holidays.update', $holiday) }}">
+                                        @csrf
+                                        @method('PUT')
+                                        <select name="holiday_type" aria-label="Classification for {{ $holiday->name }}" required>
+                                            <option value="">Choose classification</option>
+                                            @foreach ($holidayTypes as $type => $label)
+                                                <option value="{{ $type }}" @selected($holiday->holiday_type === $type)>{{ $label }}</option>
+                                            @endforeach
+                                        </select>
+                                        <button class="table-action" type="submit">Save type</button>
+                                    </form>
+                                </td>
                                 <td>
                                     <form method="POST" action="{{ route('leave.holidays.destroy', $holiday) }}">
                                         @csrf
@@ -291,7 +312,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td class="table-empty" colspan="3">No holidays configured.</td></tr>
+                            <tr><td class="table-empty" colspan="4">No holidays configured.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

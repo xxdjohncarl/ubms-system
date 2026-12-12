@@ -3,6 +3,10 @@
 @section('title', $employee ? 'Edit employee' : 'Add employee')
 
 @section('content')
+    @php($selectedPositionId = old('position_id', $employee?->position_id))
+    @php($selectedPosition = $positions->firstWhere('id', (int) $selectedPositionId))
+    @php($serviceFeePositionSelected = $selectedPosition?->code === 'TECHNICIAN')
+
     <section class="page-heading">
         <div>
             <p class="eyebrow">PEOPLE &amp; ORGANIZATION</p>
@@ -26,7 +30,7 @@
         <div class="panel-heading">
             <div><span class="panel-kicker">PROFILE DETAILS</span><h2>Employee information</h2></div>
         </div>
-        <form method="POST" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}" class="product-form">
+        <form method="POST" enctype="multipart/form-data" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}" class="product-form">
             @csrf
             @if ($employee)
                 @method('PUT')
@@ -63,10 +67,10 @@
                     </select>
                 </label>
                 <label>Position
-                    <select name="position_id">
+                    <select id="employee-position" name="position_id">
                         <option value="">Unassigned</option>
                         @foreach ($positions as $position)
-                            <option value="{{ $position->id }}" @selected((string) old('position_id', $employee?->position_id) === (string) $position->id)>{{ $position->title }}</option>
+                            <option value="{{ $position->id }}" data-position-code="{{ $position->code }}" @selected((string) $selectedPositionId === (string) $position->id)>{{ $position->title }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -86,7 +90,10 @@
                 </label>
                 @if ($canManageSalary)
                     <label>Basic salary (₱ / month)<input name="basic_salary" type="number" step="0.01" min="0" value="{{ old('basic_salary', $employee?->basic_salary ?? '0.00') }}" required></label>
-                    <label>Service fee per completed repair (₱, optional)<input name="service_fee_per_completed_repair" type="number" step="0.01" min="0" value="{{ old('service_fee_per_completed_repair', $employee?->service_fee_per_completed_repair) }}"></label>
+                    <label id="employee-service-fee-field" @if (! $serviceFeePositionSelected) hidden @endif>
+                        Service fee per completed repair (₱, optional)
+                        <input id="employee-service-fee-input" name="service_fee_per_completed_repair" type="number" step="0.01" min="0" max="999999999999.99" value="{{ old('service_fee_per_completed_repair', $employee?->service_fee_per_completed_repair) }}" @disabled(! $serviceFeePositionSelected)>
+                    </label>
                 @endif
             </div>
             <label class="full-field">Home address<textarea name="address" rows="2" maxlength="2000">{{ old('address', $employee?->address) }}</textarea></label>
@@ -94,6 +101,26 @@
                 <label>Emergency contact name<input name="emergency_contact_name" value="{{ old('emergency_contact_name', $employee?->emergency_contact_name) }}" maxlength="255"></label>
                 <label>Emergency contact phone<input name="emergency_contact_phone" type="tel" value="{{ old('emergency_contact_phone', $employee?->emergency_contact_phone) }}" maxlength="40"></label>
             </div>
+            <section class="full-field employee-document-section">
+                <div class="employee-document-heading">
+                    <div><strong>Employee Documents</strong><p class="panel-footnote">PDF, JPG, JPEG, PNG, or DOCX · up to 10 MB per file · access is restricted to employee administrators.</p></div>
+                    <button class="button button-secondary" id="add-employee-document" type="button">Add document</button>
+                </div>
+                <div class="employee-document-inputs" id="employee-document-inputs">
+                    <div class="employee-document-upload-row">
+                        <label>Document type
+                            <select name="new_documents[0][document_type]">
+                                <option value="">Choose type</option>
+                                @foreach ($documentTypes as $type => $label)
+                                    <option value="{{ $type }}" @selected(old('new_documents.0.document_type') === $type)>{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <label>File<input type="file" name="new_documents[0][file]" accept=".pdf,.jpg,.jpeg,.png,.docx"></label>
+                        <button class="button button-secondary employee-document-remove-input" type="button" aria-label="Remove document upload">Remove</button>
+                    </div>
+                </div>
+            </section>
             <div class="full-field">
                 <strong>Weekly work schedule</strong>
                 <p class="panel-footnote">Leave requests count only scheduled days, excluding dates in the configured company holiday calendar.</p>
@@ -119,5 +146,110 @@
             </div>
             <button class="button button-primary" type="submit">{{ $employee ? 'Save profile' : 'Create employee profile' }}</button>
         </form>
+
+        @if ($employee)
+            <section class="employee-document-list" aria-labelledby="saved-employee-documents-heading">
+                <div class="employee-document-list-heading">
+                    <div><span class="panel-kicker">PRIVATE FILES</span><h3 id="saved-employee-documents-heading">Saved documents</h3></div>
+                    <span class="muted">{{ $employee->documents->count() }} files</span>
+                </div>
+                @forelse ($employee->documents as $document)
+                    <article class="employee-document-item">
+                        <div class="employee-document-metadata">
+                            <strong>{{ $document->original_name }}</strong>
+                            <span>{{ $documentTypes[$document->document_type] ?? 'Supporting document' }} · Uploaded {{ $document->uploaded_at->format('M j, Y') }}</span>
+                        </div>
+                        <div class="employee-document-actions">
+                            <a class="table-action" href="{{ route('employees.documents.view', [$employee, $document->id]) }}" target="_blank" rel="noopener">View</a>
+                            <a class="table-action" href="{{ route('employees.documents.download', [$employee, $document->id]) }}">Download</a>
+                            <form method="POST" enctype="multipart/form-data" action="{{ route('employees.documents.replace', [$employee, $document->id]) }}" class="employee-document-replace-form">
+                                @csrf
+                                @method('PUT')
+                                <select name="document_type" aria-label="Replacement document type">
+                                    @foreach ($documentTypes as $type => $label)
+                                        <option value="{{ $type }}" @selected($document->document_type === $type)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                                <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.docx" aria-label="Replacement document file" required>
+                                <button class="button button-secondary" type="submit">Replace</button>
+                            </form>
+                            <form method="POST" action="{{ route('employees.documents.destroy', [$employee, $document->id]) }}" onsubmit="return confirm('Remove this employee document?')">
+                                @csrf
+                                @method('DELETE')
+                                <button class="table-action-danger" type="submit">Remove</button>
+                            </form>
+                        </div>
+                    </article>
+                @empty
+                    <p class="muted-copy">No documents have been uploaded for this employee.</p>
+                @endforelse
+            </section>
+        @endif
     </section>
+
+    <script>
+        (() => {
+            const positionSelect = document.getElementById('employee-position');
+            const serviceFeeField = document.getElementById('employee-service-fee-field');
+            const serviceFeeInput = document.getElementById('employee-service-fee-input');
+
+            if (positionSelect && serviceFeeField && serviceFeeInput) {
+                const updateServiceFeeVisibility = () => {
+                    const isTechnician = positionSelect.selectedOptions[0]?.dataset.positionCode === 'TECHNICIAN';
+                    serviceFeeField.hidden = !isTechnician;
+                    serviceFeeInput.disabled = !isTechnician;
+
+                    if (!isTechnician) {
+                        serviceFeeInput.value = '';
+                    }
+                };
+
+                positionSelect.addEventListener('change', updateServiceFeeVisibility);
+                updateServiceFeeVisibility();
+            }
+
+            const documentTypes = {{ Illuminate\Support\Js::from($documentTypes) }};
+            const documentInputs = document.getElementById('employee-document-inputs');
+            const addDocumentButton = document.getElementById('add-employee-document');
+
+            if (documentInputs && addDocumentButton) {
+                let nextDocumentIndex = documentInputs.querySelectorAll('.employee-document-upload-row').length;
+                addDocumentButton.addEventListener('click', () => {
+                    const row = document.createElement('div');
+                    row.className = 'employee-document-upload-row';
+
+                    const typeLabel = document.createElement('label');
+                    typeLabel.textContent = 'Document type';
+                    const typeSelect = document.createElement('select');
+                    typeSelect.name = `new_documents[${nextDocumentIndex}][document_type]`;
+                    typeSelect.add(new Option('Choose type', ''));
+                    Object.entries(documentTypes).forEach(([value, label]) => typeSelect.add(new Option(label, value)));
+                    typeLabel.append(typeSelect);
+
+                    const fileLabel = document.createElement('label');
+                    fileLabel.textContent = 'File';
+                    const fileInput = document.createElement('input');
+                    fileInput.type = 'file';
+                    fileInput.name = `new_documents[${nextDocumentIndex}][file]`;
+                    fileInput.accept = '.pdf,.jpg,.jpeg,.png,.docx';
+                    fileLabel.append(fileInput);
+
+                    const removeButton = document.createElement('button');
+                    removeButton.className = 'button button-secondary employee-document-remove-input';
+                    removeButton.type = 'button';
+                    removeButton.textContent = 'Remove';
+                    removeButton.setAttribute('aria-label', 'Remove document upload');
+                    row.append(typeLabel, fileLabel, removeButton);
+                    documentInputs.append(row);
+                    nextDocumentIndex++;
+                });
+
+                documentInputs.addEventListener('click', (event) => {
+                    if (event.target instanceof Element && event.target.closest('.employee-document-remove-input')) {
+                        event.target.closest('.employee-document-upload-row')?.remove();
+                    }
+                });
+            }
+        })();
+    </script>
 @endsection

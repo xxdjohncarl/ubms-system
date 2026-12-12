@@ -30,7 +30,8 @@ class AttendanceManagementTest extends TestCase
         $this->actingAs($user)->get(route('attendance.index', ['date' => $date]))
             ->assertOk()
             ->assertSee('attendance-'.$employee->id, false)
-            ->assertSee('name="time_in"', false);
+            ->assertSee('name="time_in"', false)
+            ->assertSee('only approved overtime requests are paid');
 
         $this->actingAs($user)->post(route('attendance.store'), [
             'employee_id' => $employee->id,

@@ -24,12 +24,80 @@
             <span>This payroll predates automatic statutory calculations. Save the payroll calculation to record its employee deductions and employer contributions.</span>
         </div>
     @endunless
+    @if (! $attendancePreview['complete'])
+        <div class="notice notice-error" role="alert">
+            <span class="notice-title">Attendance is incomplete.</span>
+            <span>{{ implode(' ', $attendancePreview['incomplete_records']) }} Complete or correct the attendance records before paying this payroll.</span>
+        </div>
+    @elseif (! $attendanceSummaryIsCurrent)
+        <div class="notice notice-error" role="alert">
+            <span class="notice-title">Attendance changed after the last calculation.</span>
+            <span>Save this draft again to apply the latest attendance, approved leave, overtime, schedules, and settings before payment.</span>
+        </div>
+    @endif
 
     <section class="payroll-stats payroll-edit-stats">
         <article><span>Basic pay</span><strong>₱{{ number_format((float) $payroll->basic_pay, 2) }}</strong></article>
+        <article><span>Completed repair fees</span><strong>₱{{ number_format((float) $eligibleServiceFees, 2) }}</strong></article>
         <article><span>Current gross</span><strong>₱{{ number_format((float) $payroll->gross_pay, 2) }}</strong></article>
         <article><span>Current deductions</span><strong>₱{{ number_format((float) $payroll->deductions, 2) }}</strong></article>
         <article><span>Current net pay</span><strong>₱{{ number_format((float) $payroll->net_pay, 2) }}</strong></article>
+    </section>
+
+    <section class="panel payroll-panel">
+        <div class="payroll-section-heading">
+            <div><span class="panel-kicker">ATTENDANCE CALCULATION PREVIEW</span><h2>Attendance and approved overtime</h2></div>
+            <span class="muted">{{ $attendancePreview['complete'] ? 'Complete' : 'Needs attention' }}</span>
+        </div>
+        <div class="payroll-stats payroll-statutory-stats">
+            <article><span>Scheduled workdays</span><strong>{{ $attendancePreview['summary']['scheduled_workdays'] }}</strong></article>
+            <article><span>Days worked</span><strong>{{ $attendancePreview['summary']['worked_days'] }}</strong></article>
+            <article><span>Hours worked</span><strong>{{ $attendancePreview['summary']['hours_worked'] }}</strong></article>
+            <article><span>Paid leave days</span><strong>{{ $attendancePreview['summary']['paid_leave_days'] }}</strong></article>
+            <article><span>Unpaid absences</span><strong>{{ $attendancePreview['summary']['unpaid_absence_days'] }}</strong></article>
+            <article><span>Late minutes</span><strong>{{ $attendancePreview['summary']['late_minutes'] }}</strong></article>
+            <article><span>Undertime minutes</span><strong>{{ $attendancePreview['summary']['undertime_minutes'] }}</strong></article>
+            <article><span>Approved overtime</span><strong>{{ $attendancePreview['summary']['overtime_minutes'] }} min</strong></article>
+        </div>
+        <div class="table-scroll">
+            <table class="data-table payroll-table">
+                <thead><tr><th>Attendance deduction</th><th>Amount</th></tr></thead>
+                <tbody>
+                    @forelse ($attendancePreview['deductions'] as $deduction)
+                        <tr>
+                            <td>{{ $deduction['description'] }}</td>
+                            <td>₱{{ number_format($deduction['amount_cents'] / 100, 2) }}</td>
+                        </tr>
+                    @empty
+                        <tr><td class="table-empty" colspan="2">No attendance deductions for this period.</td></tr>
+                    @endforelse
+                    <tr>
+                        <th>Total attendance deductions</th>
+                        <th>₱{{ $attendancePreview['summary']['attendance_deductions'] }}</th>
+                    </tr>
+                    <tr>
+                        <th>Approved overtime pay</th>
+                        <th>₱{{ $attendancePreview['summary']['overtime_pay'] }}</th>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="muted-copy">Daily rate uses the monthly-paid 365-day divisor. Lateness uses the {{ $attendancePreview['summary']['grace_period_minutes'] }}-minute grace period saved in System Settings. Only approved overtime requests are included.</p>
+    </section>
+
+    <section class="panel payroll-service-fee-panel">
+        <div class="payroll-section-heading">
+            <div><span class="panel-kicker">COMPLETED REPAIRS</span><h2>Technician service fees</h2></div>
+            <strong>₱{{ number_format((float) $eligibleServiceFees, 2) }}</strong>
+        </div>
+        <p class="muted-copy">Fees are snapshotted when an assigned Technician completes a repair and are added automatically when this payroll is saved.</p>
+        <div class="payroll-service-fee-list">
+            @forelse ($serviceFeeEarnings as $earning)
+                <div><span>{{ $earning->serviceJob->job_number }} · {{ $earning->completed_at->format('M j, Y') }}</span><strong>₱{{ number_format((float) $earning->amount, 2) }}</strong></div>
+            @empty
+                <p class="muted-copy">No unpaid completed-repair fees are eligible for this payroll.</p>
+            @endforelse
+        </div>
     </section>
 
     <section class="panel payroll-panel">
@@ -64,8 +132,8 @@
             @method('PUT')
             <div class="payroll-form-grid">
                 <label>Basic pay (₱)<input type="number" value="{{ number_format((float) $payroll->basic_pay, 2, '.', '') }}" readonly></label>
-                <label>Overtime pay (₱)<input type="number" name="overtime_pay" min="0" step="0.01" value="{{ old('overtime_pay', number_format((float) $payroll->overtime_pay, 2, '.', '')) }}" required></label>
-                <label>Holiday pay (₱)<input type="number" name="holiday_pay" min="0" step="0.01" value="{{ old('holiday_pay', number_format((float) $payroll->holiday_pay, 2, '.', '')) }}" required></label>
+                <label>Approved overtime pay (₱)<input type="number" value="{{ $attendancePreview['summary']['overtime_pay'] }}" readonly></label>
+                <label>Holiday pay adjustment (₱)<input type="number" name="holiday_pay" min="0" step="0.01" value="{{ old('holiday_pay', number_format((float) $payroll->holiday_pay, 2, '.', '')) }}" required></label>
                 <label>Allowances (₱)<input type="number" name="allowances" min="0" step="0.01" value="{{ old('allowances', number_format((float) $payroll->allowances, 2, '.', '')) }}" required></label>
                 <label>Other deductions (₱)<input type="number" name="manual_deductions" min="0" step="0.01" value="{{ old('manual_deductions', number_format((float) $payroll->details->whereIn('component_type', ['manual_deduction', 'deduction'])->sum('amount'), 2, '.', '')) }}" required></label>
             </div>
@@ -94,7 +162,7 @@
         </div>
         <form method="POST" action="{{ route('payroll.paid', $payroll) }}" onsubmit="return confirm('Mark this payroll as paid and apply its cash advance installments?')">
             @csrf
-            <button class="button button-primary" type="submit" @disabled(! $hasStatutoryCalculations || (float) $payroll->net_pay < 0)>Mark ₱{{ number_format((float) $payroll->net_pay, 2) }} paid</button>
+            <button class="button button-primary" type="submit" @disabled(! $hasStatutoryCalculations || ! $attendancePreview['complete'] || ! $attendanceSummaryIsCurrent || (float) $payroll->net_pay < 0)>Mark ₱{{ number_format((float) $payroll->net_pay, 2) }} paid</button>
         </form>
     </section>
 @endsection

@@ -38,11 +38,12 @@ class PayrollCalculationService
         int $overtimePay,
         int $holidayPay,
         int $allowances,
+        int $serviceFees,
         int $manualDeductions,
         int $advanceRepayments,
         int $statutoryDeductions = 0,
     ): array {
-        $grossPay = $basicPay + $overtimePay + $holidayPay + $allowances;
+        $grossPay = $basicPay + $overtimePay + $holidayPay + $allowances + $serviceFees;
         $deductions = $manualDeductions + $advanceRepayments + $statutoryDeductions;
 
         return [

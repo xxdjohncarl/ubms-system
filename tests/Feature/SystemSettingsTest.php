@@ -52,7 +52,7 @@ class SystemSettingsTest extends TestCase
 
         $this->actingAs($administrator)->put(route('admin.settings.update'), $profile)
             ->assertRedirect(route('admin.settings.index'))
-            ->assertSessionHas('status', 'Company settings saved.');
+            ->assertSessionHas('status', 'Company and attendance settings saved.');
 
         $setting = SystemSetting::query()->where('key', 'profile')->firstOrFail();
         $this->assertSame('company', $setting->group);
@@ -65,6 +65,48 @@ class SystemSettingsTest extends TestCase
             'subject_id' => $setting->id,
         ]);
         $this->assertSame($profile, SystemSetting::companyProfile());
+        $this->assertSame(0, SystemSetting::attendanceGracePeriodMinutes());
+    }
+
+    public function test_administrator_can_configure_the_attendance_grace_period(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+
+        $this->assertSame(0, SystemSetting::attendanceGracePeriodMinutes());
+
+        $this->actingAs($administrator)->put(route('admin.settings.update'), [
+            'company_name' => 'Rivera Repair and Retail',
+            'contact_email' => '',
+            'contact_phone' => '',
+            'address' => '',
+            'receipt_footer' => '',
+            'attendance_grace_minutes' => 7,
+        ])->assertRedirect(route('admin.settings.index'))
+            ->assertSessionHas('status', 'Company and attendance settings saved.');
+
+        $setting = SystemSetting::query()->where('group', 'attendance')->where('key', 'policy')->firstOrFail();
+        $this->assertSame(['grace_period_minutes' => 7], $setting->value);
+        $this->assertSame(7, SystemSetting::attendanceGracePeriodMinutes());
+    }
+
+    public function test_attendance_grace_period_rejects_values_above_the_supported_limit(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+
+        $this->actingAs($administrator)
+            ->from(route('admin.settings.index'))
+            ->put(route('admin.settings.update'), [
+                'company_name' => 'Rivera Repair and Retail',
+                'contact_email' => '',
+                'contact_phone' => '',
+                'address' => '',
+                'receipt_footer' => '',
+                'attendance_grace_minutes' => 121,
+            ])
+            ->assertRedirect(route('admin.settings.index'))
+            ->assertSessionHasErrors('attendance_grace_minutes');
+
+        $this->assertDatabaseCount('system_settings', 0);
     }
 
     public function test_user_without_settings_permission_cannot_view_settings(): void

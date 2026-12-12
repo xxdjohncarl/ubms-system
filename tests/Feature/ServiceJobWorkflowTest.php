@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Customer;
 use App\Models\Employee;
+use App\Models\EmployeeServiceFeeEarning;
 use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Position;
@@ -141,6 +142,47 @@ class ServiceJobWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee($employee->fullName())
             ->assertSee('Link an active Technician user account');
+    }
+
+    public function test_completing_a_technician_repair_records_its_service_fee_once(): void
+    {
+        $cashier = $this->userWithRole('cashier');
+        $technician = $this->userWithRole('technician');
+        $employee = Employee::query()->create([
+            'employee_number' => 'EMP-FEE-001',
+            'user_id' => $technician->id,
+            'first_name' => 'Morgan',
+            'last_name' => 'Technician',
+            'position_id' => Position::query()->where('code', 'TECHNICIAN')->value('id'),
+            'employment_type' => 'full_time',
+            'status' => 'active',
+            'service_fee_per_completed_repair' => '125.00',
+        ]);
+        $job = $this->serviceJob($this->customer());
+
+        $this->actingAs($cashier)->post(route('services.assignments.store', $job), [
+            'assignee' => 'employee:'.$employee->id,
+        ])->assertRedirect();
+        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+            'status' => 'in_progress',
+            'notes' => 'Repair started.',
+        ])->assertRedirect();
+        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+            'status' => 'completed',
+            'notes' => 'Repair completed.',
+        ])->assertRedirect();
+
+        $earning = EmployeeServiceFeeEarning::query()->where('service_job_id', $job->id)->firstOrFail();
+        $this->assertSame($employee->id, $earning->employee_id);
+        $this->assertSame('125.00', $earning->amount);
+        $this->assertNotNull($earning->completed_at);
+
+        $this->actingAs($technician)->post(route('services.updates.store', $job), [
+            'status' => 'completed',
+            'notes' => 'Completion confirmed.',
+        ])->assertRedirect();
+
+        $this->assertDatabaseCount('employee_service_fee_earnings', 1);
     }
 
     public function test_technician_cannot_view_an_unassigned_service_job(): void

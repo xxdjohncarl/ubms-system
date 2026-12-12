@@ -134,6 +134,7 @@ class LeaveConfigurationController extends Controller
         $validated = $request->validate([
             'holiday_date' => ['required', 'date', 'unique:leave_holidays,holiday_date'],
             'name' => ['required', 'string', 'max:160'],
+            'holiday_type' => ['required', Rule::in(array_keys(LeaveHoliday::types()))],
         ]);
 
         DB::transaction(function () use ($request, $validated): void {
@@ -141,10 +142,29 @@ class LeaveConfigurationController extends Controller
             $this->logActivity($request, $holiday, 'hr.leave_holiday_created', [
                 'holiday_date' => $holiday->holiday_date->toDateString(),
                 'name' => $holiday->name,
+                'holiday_type' => $holiday->holiday_type,
             ]);
         });
 
         return redirect()->route('leave.index')->with('status', 'Company holiday added to the leave calendar.');
+    }
+
+    public function updateHoliday(Request $request, LeaveHoliday $leaveHoliday): RedirectResponse
+    {
+        $validated = $request->validate([
+            'holiday_type' => ['required', Rule::in(array_keys(LeaveHoliday::types()))],
+        ]);
+
+        DB::transaction(function () use ($request, $leaveHoliday, $validated): void {
+            $holiday = LeaveHoliday::query()->lockForUpdate()->findOrFail($leaveHoliday->id);
+            $holiday->update($validated);
+            $this->logActivity($request, $holiday, 'hr.leave_holiday_updated', [
+                'holiday_date' => $holiday->holiday_date->toDateString(),
+                'holiday_type' => $holiday->holiday_type,
+            ]);
+        });
+
+        return redirect()->route('leave.index')->with('status', 'Company holiday classification updated.');
     }
 
     public function destroyHoliday(Request $request, LeaveHoliday $leaveHoliday): RedirectResponse

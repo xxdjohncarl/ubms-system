@@ -7,12 +7,15 @@ use App\Models\ActivityLog;
 use App\Models\CashAdvance;
 use App\Models\CashAdvanceRepayment;
 use App\Models\Employee;
+use App\Models\EmployeeServiceFeeEarning;
 use App\Models\Payroll;
 use App\Models\PayrollDetail;
 use App\Models\PayrollPeriod;
+use App\Services\Hr\AttendancePayrollCalculator;
 use App\Services\Hr\PayrollCalculationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +37,7 @@ class PayrollController extends Controller
             ->withSum('payrolls as gross_total', 'gross_pay')
             ->withSum('payrolls as deductions_total', 'deductions')
             ->withSum('payrolls as net_total', 'net_pay')
+            ->withSum('payrolls as service_fees_total', 'service_fees')
             ->withSum('payrolls as employer_contributions_total', 'employer_contributions')
             ->withCount(['payrolls as paid_count' => fn (Builder $query) => $query->where('payment_status', 'paid')])
             ->latest('starts_on')
@@ -49,7 +53,7 @@ class PayrollController extends Controller
         $selectedPeriod ??= (clone $periodQuery)->latest('starts_on')->first();
 
         $payrolls = $selectedPeriod
-            ? $selectedPeriod->payrolls()->with('employee')->orderBy('employee_id')->get()
+            ? $selectedPeriod->payrolls()->with(['employee', 'details'])->orderBy('employee_id')->get()
             : collect();
 
         $analytics = Payroll::query()
@@ -58,6 +62,7 @@ class PayrollController extends Controller
                 COALESCE(SUM(gross_pay), 0) as gross_total,
                 COALESCE(SUM(deductions), 0) as deductions_total,
                 COALESCE(SUM(net_pay), 0) as net_total,
+                COALESCE(SUM(service_fees), 0) as service_fees_total,
                 COALESCE(SUM(employer_contributions), 0) as employer_contributions_total,
                 COALESCE(SUM(CASE WHEN payment_status = ? THEN net_pay ELSE 0 END), 0) as paid_total,
                 SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as paid_count,
@@ -85,8 +90,11 @@ class PayrollController extends Controller
         ]);
     }
 
-    public function storePeriod(Request $request, PayrollCalculationService $calculations): RedirectResponse
-    {
+    public function storePeriod(
+        Request $request,
+        PayrollCalculationService $calculations,
+        AttendancePayrollCalculator $attendancePayroll,
+    ): RedirectResponse {
         $validated = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after:starts_on'],
@@ -122,7 +130,17 @@ class PayrollController extends Controller
             ]);
         }
 
-        $period = DB::transaction(function () use ($validated, $employees, $startsOn, $endsOn, $calculations, $request, $firstCutoff): PayrollPeriod {
+        $employeeIds = $employees->modelKeys();
+        $period = DB::transaction(function () use (
+            $validated,
+            $employeeIds,
+            $startsOn,
+            $endsOn,
+            $calculations,
+            $attendancePayroll,
+            $request,
+            $firstCutoff,
+        ): PayrollPeriod {
             $period = PayrollPeriod::query()->create([
                 'name' => $startsOn->format('M j').' - '.$endsOn->format('M j, Y'),
                 'starts_on' => $startsOn->toDateString(),
@@ -132,6 +150,30 @@ class PayrollController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
+            $employees = Employee::query()
+                ->whereIn('id', $employeeIds)
+                ->where('status', 'active')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            if ($employees->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'starts_on' => 'Add an active employee before creating a payroll period.',
+                ]);
+            }
+
+            $serviceFeeEarningsByEmployee = EmployeeServiceFeeEarning::query()
+                ->whereIn('employee_id', $employees->modelKeys())
+                ->whereNull('payroll_id')
+                ->where('completed_at', '<=', $endsOn->copy()->endOfDay())
+                ->with('serviceJob')
+                ->orderBy('completed_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->groupBy('employee_id');
+            $attendanceByEmployee = $attendancePayroll->calculateForEmployees($employees, $period, true);
+
             foreach ($employees as $employee) {
                 $monthlySalaryCents = $calculations->toCents($employee->basic_salary);
                 $basicPayCents = $calculations->semiMonthlyBasicPay(
@@ -139,26 +181,35 @@ class PayrollController extends Controller
                     $firstCutoff ? 1 : 2,
                 );
                 $basicPay = $calculations->fromCents($basicPayCents);
+                $serviceFeeEarnings = $serviceFeeEarningsByEmployee->get($employee->id, collect());
+                $serviceFeeCents = $serviceFeeEarnings->sum(
+                    fn (EmployeeServiceFeeEarning $earning): int => $calculations->toCents($earning->amount),
+                );
+                $attendanceCalculation = $attendanceByEmployee[$employee->id];
+                $overtimePayCents = $attendanceCalculation['overtime_pay_cents'];
+                $attendanceDeductionsCents = $attendanceCalculation['attendance_deductions_cents'];
                 $cutoff = $firstCutoff ? 1 : 2;
+                $grossPayCents = $basicPayCents + $overtimePayCents + $serviceFeeCents;
                 $statutory = $calculations->statutoryForSemiMonthlyPay(
                     $monthlySalaryCents,
-                    $basicPayCents,
+                    max(0, $grossPayCents - $attendanceDeductionsCents),
                     $cutoff,
                 );
                 $statutoryDeductionsCents = array_sum($statutory['employee_deductions']);
                 $employerContributionsCents = array_sum($statutory['employer_contributions']);
                 $totals = $calculations->totals(
                     $basicPayCents,
+                    $overtimePayCents,
                     0,
                     0,
-                    0,
-                    0,
+                    $serviceFeeCents,
+                    $attendanceDeductionsCents,
                     0,
                     $statutoryDeductionsCents,
                 );
                 if ($totals['net_pay'] < 0) {
                     throw ValidationException::withMessages([
-                        'starts_on' => $employee->fullName().' has statutory deductions that exceed their basic pay for this cutoff. Review the salary before generating payroll.',
+                        'starts_on' => $employee->fullName().' has deductions that exceed pay for this cutoff. Review their salary and attendance before generating payroll.',
                     ]);
                 }
 
@@ -166,6 +217,8 @@ class PayrollController extends Controller
                     'payroll_period_id' => $period->id,
                     'employee_id' => $employee->id,
                     'basic_pay' => $basicPay,
+                    'overtime_pay' => $calculations->fromCents($overtimePayCents),
+                    'service_fees' => $calculations->fromCents($serviceFeeCents),
                     'gross_pay' => $calculations->fromCents($totals['gross_pay']),
                     'deductions' => $calculations->fromCents($totals['deductions']),
                     'net_pay' => $calculations->fromCents($totals['net_pay']),
@@ -182,6 +235,21 @@ class PayrollController extends Controller
                         'cutoff' => $cutoff,
                     ],
                 ]);
+                foreach ($serviceFeeEarnings as $earning) {
+                    $earning->update(['payroll_id' => $payroll->id]);
+                    $this->storeDetail(
+                        $payroll,
+                        'earning',
+                        'Repair service fee · '.$earning->serviceJob->job_number,
+                        $calculations->toCents($earning->amount),
+                        $calculations,
+                        [
+                            'service_job_id' => $earning->service_job_id,
+                            'service_fee_earning_id' => $earning->id,
+                        ],
+                    );
+                }
+                $this->storeAttendanceCalculation($payroll, $attendanceCalculation, $calculations);
                 $this->storeStatutoryDetails($payroll, $statutory, $calculations);
             }
 
@@ -196,7 +264,7 @@ class PayrollController extends Controller
 
         return redirect()
             ->route('payroll.index', ['year' => $startsOn->year, 'period_id' => $period->id])
-            ->with('status', 'Payroll period created with semi-monthly basic pay.');
+            ->with('status', 'Payroll period created with semi-monthly pay and available attendance records.');
     }
 
     public function storeAdvance(Request $request): RedirectResponse
@@ -238,12 +306,38 @@ class PayrollController extends Controller
             ->with('status', 'Cash advance recorded and approved.');
     }
 
-    public function edit(Payroll $payroll): View
+    public function payslip(Request $request, Payroll $payroll): View
     {
+        $payroll->load(['employee', 'period', 'details']);
+        $user = $request->user();
+        $canViewAllPayroll = $user->hasPermission('payroll.view');
+        $isEmployeePayslip = $payroll->payment_status === 'paid'
+            && (int) $payroll->employee->user_id === (int) $user->id;
+
+        abort_unless($canViewAllPayroll || $isEmployeePayslip, 403);
+
+        return view('payroll.payslip', [
+            'payroll' => $payroll,
+            'attendanceSummary' => $payroll->details
+                ->firstWhere('component_type', 'attendance_summary')
+                ?->calculation_data,
+        ]);
+    }
+
+    public function edit(
+        Payroll $payroll,
+        PayrollCalculationService $calculations,
+        AttendancePayrollCalculator $attendancePayroll,
+    ): View {
         $payroll->load(['employee', 'period', 'details']);
 
         abort_unless($payroll->payment_status === 'unpaid' && $payroll->period->status === 'draft', 404);
 
+        $serviceFeeEarnings = $this->serviceFeeEarningsForPayroll(
+            $payroll->employee_id,
+            $payroll->period,
+            $payroll->id,
+        );
         $advances = CashAdvance::query()
             ->where('employee_id', $payroll->employee_id)
             ->where('status', 'approved')
@@ -255,20 +349,43 @@ class PayrollController extends Controller
             ->mapWithKeys(fn (PayrollDetail $detail): array => [
                 $detail->calculation_data['cash_advance_id'] => $detail->amount,
             ]);
+        $monthlySalaryCents = $this->monthlySalarySnapshotCents($payroll, $payroll->employee, $calculations);
+        $attendancePreview = $attendancePayroll->calculateForEmployees(
+            new Collection([$payroll->employee]),
+            $payroll->period,
+            false,
+            [$payroll->employee_id => $monthlySalaryCents],
+        )[$payroll->employee_id];
+        $storedAttendanceSummary = $payroll->details
+            ->firstWhere('component_type', 'attendance_summary')
+            ?->calculation_data;
+        $attendanceSummaryIsCurrent = is_array($storedAttendanceSummary)
+            && is_string($storedAttendanceSummary['snapshot_hash'] ?? null)
+            && hash_equals($storedAttendanceSummary['snapshot_hash'], $attendancePreview['summary']['snapshot_hash']);
         $hasStatutoryCalculations = $this->hasStatutoryCalculations($payroll);
 
         return view('payroll.edit', [
             'payroll' => $payroll,
             'advances' => $advances,
             'savedRepayments' => $savedRepayments,
+            'serviceFeeEarnings' => $serviceFeeEarnings,
+            'eligibleServiceFees' => $calculations->fromCents($serviceFeeEarnings->sum(
+                fn (EmployeeServiceFeeEarning $earning): int => $calculations->toCents($earning->amount),
+            )),
+            'attendancePreview' => $attendancePreview,
+            'storedAttendanceSummary' => $storedAttendanceSummary,
+            'attendanceSummaryIsCurrent' => $attendanceSummaryIsCurrent,
             'hasStatutoryCalculations' => $hasStatutoryCalculations,
         ]);
     }
 
-    public function update(Request $request, Payroll $payroll, PayrollCalculationService $calculations): RedirectResponse
-    {
+    public function update(
+        Request $request,
+        Payroll $payroll,
+        PayrollCalculationService $calculations,
+        AttendancePayrollCalculator $attendancePayroll,
+    ): RedirectResponse {
         $validated = $request->validate([
-            'overtime_pay' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
             'holiday_pay' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
             'allowances' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
             'manual_deductions' => ['required', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
@@ -276,7 +393,7 @@ class PayrollController extends Controller
             'advance_repayments.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:999999999999.99'],
         ]);
 
-        DB::transaction(function () use ($request, $payroll, $validated, $calculations): void {
+        DB::transaction(function () use ($request, $payroll, $validated, $calculations, $attendancePayroll): void {
             $lockedPayroll = Payroll::query()->lockForUpdate()->findOrFail($payroll->id);
             $period = PayrollPeriod::query()->lockForUpdate()->findOrFail($lockedPayroll->payroll_period_id);
             if ($lockedPayroll->payment_status !== 'unpaid' || $period->status !== 'draft') {
@@ -323,16 +440,34 @@ class PayrollController extends Controller
                 $normalizedRepayments[(int) $advanceId] = $repaymentCents;
             }
 
+            $employee = Employee::query()->lockForUpdate()->findOrFail($lockedPayroll->employee_id);
+            $monthlySalaryCents = $this->monthlySalarySnapshotCents($lockedPayroll, $employee, $calculations);
+            $attendanceCalculation = $attendancePayroll->calculateForEmployees(
+                new Collection([$employee]),
+                $period,
+                true,
+                [$employee->id => $monthlySalaryCents],
+            )[$employee->id];
             $basicPayCents = $calculations->toCents($lockedPayroll->basic_pay);
-            $overtimePayCents = $calculations->toCents($validated['overtime_pay']);
+            $overtimePayCents = $attendanceCalculation['overtime_pay_cents'];
+            $attendanceDeductionsCents = $attendanceCalculation['attendance_deductions_cents'];
             $holidayPayCents = $calculations->toCents($validated['holiday_pay']);
             $allowancesCents = $calculations->toCents($validated['allowances']);
             $manualDeductionsCents = $calculations->toCents($validated['manual_deductions']);
-            $grossPayCents = $basicPayCents + $overtimePayCents + $holidayPayCents + $allowancesCents;
+            $serviceFeeEarnings = $this->serviceFeeEarningsForPayroll(
+                $lockedPayroll->employee_id,
+                $period,
+                $lockedPayroll->id,
+                true,
+            );
+            $serviceFeeCents = $serviceFeeEarnings->sum(
+                fn (EmployeeServiceFeeEarning $earning): int => $calculations->toCents($earning->amount),
+            );
+            $grossPayCents = $basicPayCents + $overtimePayCents + $holidayPayCents + $allowancesCents + $serviceFeeCents;
             $cutoff = $period->starts_on->day === 1 ? 1 : 2;
             $statutory = $calculations->statutoryForSemiMonthlyPay(
-                $calculations->toCents($lockedPayroll->employee()->value('basic_salary')),
-                $grossPayCents,
+                $monthlySalaryCents,
+                max(0, $grossPayCents - $attendanceDeductionsCents),
                 $cutoff,
             );
             $statutoryDeductionsCents = array_sum($statutory['employee_deductions']);
@@ -342,14 +477,15 @@ class PayrollController extends Controller
                 $overtimePayCents,
                 $holidayPayCents,
                 $allowancesCents,
-                $manualDeductionsCents,
+                $serviceFeeCents,
+                $manualDeductionsCents + $attendanceDeductionsCents,
                 $advanceRepaymentCents,
                 $statutoryDeductionsCents,
             );
 
             if ($totals['net_pay'] < 0) {
                 throw ValidationException::withMessages([
-                    'manual_deductions' => 'Total deductions, including cash advance installments, cannot exceed gross pay.',
+                    'manual_deductions' => 'Total deductions, including attendance and cash advance deductions, cannot exceed gross pay.',
                 ]);
             }
 
@@ -357,6 +493,7 @@ class PayrollController extends Controller
                 'overtime_pay' => $calculations->fromCents($overtimePayCents),
                 'holiday_pay' => $calculations->fromCents($holidayPayCents),
                 'allowances' => $calculations->fromCents($allowancesCents),
+                'service_fees' => $calculations->fromCents($serviceFeeCents),
                 'gross_pay' => $calculations->fromCents($totals['gross_pay']),
                 'deductions' => $calculations->fromCents($totals['deductions']),
                 'net_pay' => $calculations->fromCents($totals['net_pay']),
@@ -365,11 +502,28 @@ class PayrollController extends Controller
 
             $lockedPayroll->details()->delete();
             $this->storeDetail($lockedPayroll, 'earning', 'Basic pay', $basicPayCents, $calculations, [
-                'monthly_salary' => $lockedPayroll->employee()->value('basic_salary'),
+                'monthly_salary' => $calculations->fromCents($monthlySalaryCents),
             ]);
-            $this->storeDetail($lockedPayroll, 'earning', 'Overtime pay', $overtimePayCents, $calculations);
+            $this->storeAttendanceCalculation($lockedPayroll, $attendanceCalculation, $calculations);
             $this->storeDetail($lockedPayroll, 'earning', 'Holiday pay', $holidayPayCents, $calculations);
             $this->storeDetail($lockedPayroll, 'earning', 'Allowances', $allowancesCents, $calculations);
+            foreach ($serviceFeeEarnings as $earning) {
+                if ($earning->payroll_id === null) {
+                    $earning->update(['payroll_id' => $lockedPayroll->id]);
+                }
+
+                $this->storeDetail(
+                    $lockedPayroll,
+                    'earning',
+                    'Repair service fee · '.$earning->serviceJob->job_number,
+                    $calculations->toCents($earning->amount),
+                    $calculations,
+                    [
+                        'service_job_id' => $earning->service_job_id,
+                        'service_fee_earning_id' => $earning->id,
+                    ],
+                );
+            }
             $this->storeDetail($lockedPayroll, 'manual_deduction', 'Manual deductions', $manualDeductionsCents, $calculations);
 
             foreach ($normalizedRepayments as $advanceId => $amountCents) {
@@ -387,6 +541,9 @@ class PayrollController extends Controller
 
             $this->logActivity($request, 'hr.payroll_calculated', $lockedPayroll, [
                 'gross_pay' => $lockedPayroll->gross_pay,
+                'service_fees' => $lockedPayroll->service_fees,
+                'attendance_deductions' => $calculations->fromCents($attendanceDeductionsCents),
+                'overtime_pay' => $lockedPayroll->overtime_pay,
                 'deductions' => $lockedPayroll->deductions,
                 'net_pay' => $lockedPayroll->net_pay,
                 'employer_contributions' => $lockedPayroll->employer_contributions,
@@ -398,9 +555,13 @@ class PayrollController extends Controller
             ->with('status', 'Payroll calculation saved.');
     }
 
-    public function markPaid(Request $request, Payroll $payroll, PayrollCalculationService $calculations): RedirectResponse
-    {
-        DB::transaction(function () use ($request, $payroll, $calculations): void {
+    public function markPaid(
+        Request $request,
+        Payroll $payroll,
+        PayrollCalculationService $calculations,
+        AttendancePayrollCalculator $attendancePayroll,
+    ): RedirectResponse {
+        DB::transaction(function () use ($request, $payroll, $calculations, $attendancePayroll): void {
             $lockedPayroll = Payroll::query()->lockForUpdate()->findOrFail($payroll->id);
             $period = PayrollPeriod::query()->lockForUpdate()->findOrFail($lockedPayroll->payroll_period_id);
             if ($lockedPayroll->payment_status !== 'unpaid' || $period->status !== 'draft') {
@@ -415,9 +576,47 @@ class PayrollController extends Controller
                 ]);
             }
 
+            $employee = Employee::query()->lockForUpdate()->findOrFail($lockedPayroll->employee_id);
+            $monthlySalaryCents = $this->monthlySalarySnapshotCents($lockedPayroll, $employee, $calculations);
+            $attendanceCalculation = $attendancePayroll->calculateForEmployees(
+                new Collection([$employee]),
+                $period,
+                true,
+                [$employee->id => $monthlySalaryCents],
+            )[$employee->id];
+            if (! $attendanceCalculation['complete']) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Complete attendance before paying this payroll: '.implode(' ', $attendanceCalculation['incomplete_records']),
+                ]);
+            }
+
+            $savedAttendanceSummary = $lockedPayroll->details()
+                ->where('component_type', 'attendance_summary')
+                ->lockForUpdate()
+                ->first()?->calculation_data;
+            $savedSnapshotHash = $savedAttendanceSummary['snapshot_hash'] ?? null;
+            if (! is_string($savedSnapshotHash)
+                || ! hash_equals($savedSnapshotHash, $attendanceCalculation['summary']['snapshot_hash'])) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Attendance, approved leave, overtime, schedules, or settings changed after the last calculation. Recalculate this draft before paying it.',
+                ]);
+            }
+
             if ((int) $calculations->toCents($lockedPayroll->net_pay) < 0) {
                 throw ValidationException::withMessages([
                     'payroll' => 'Payroll cannot be marked paid while the net amount is negative.',
+                ]);
+            }
+
+            $pendingServiceFees = EmployeeServiceFeeEarning::query()
+                ->where('employee_id', $lockedPayroll->employee_id)
+                ->whereNull('payroll_id')
+                ->where('completed_at', '<=', $period->ends_on->copy()->endOfDay())
+                ->lockForUpdate()
+                ->exists();
+            if ($pendingServiceFees) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Completed repair fees are waiting to be included. Recalculate this payroll before marking it paid.',
                 ]);
             }
 
@@ -475,6 +674,30 @@ class PayrollController extends Controller
             ->with('status', 'Payroll marked paid; cash advance installments were applied.');
     }
 
+    /**
+     * @return Collection<int, EmployeeServiceFeeEarning>
+     */
+    private function serviceFeeEarningsForPayroll(
+        int $employeeId,
+        PayrollPeriod $period,
+        int $payrollId,
+        bool $lockForUpdate = false,
+    ): Collection {
+        $query = EmployeeServiceFeeEarning::query()
+            ->where('employee_id', $employeeId)
+            ->where('completed_at', '<=', $period->ends_on->copy()->endOfDay())
+            ->where(fn (Builder $query) => $query->whereNull('payroll_id')->orWhere('payroll_id', $payrollId))
+            ->with('serviceJob')
+            ->orderBy('completed_at')
+            ->orderBy('id');
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        return $query->get();
+    }
+
     private function hasStatutoryCalculations(Payroll $payroll): bool
     {
         $hasEmployeeContributions = $payroll->details()
@@ -491,8 +714,65 @@ class PayrollController extends Controller
         return $hasEmployeeContributions && $hasEmployerContributions;
     }
 
+    private function monthlySalarySnapshotCents(
+        Payroll $payroll,
+        Employee $employee,
+        PayrollCalculationService $calculations,
+    ): int {
+        $basicPayDetail = $payroll->details()
+            ->where('component_type', 'earning')
+            ->where('description', 'Basic pay')
+            ->first();
+        $calculationData = $basicPayDetail?->calculation_data ?? [];
+
+        return $calculations->toCents($calculationData['monthly_salary'] ?? $employee->basic_salary);
+    }
+
     /**
-     * @param  array<string, int|string>  $calculationData
+     * @param  array{
+     *     summary: array<string, mixed>,
+     *     deductions: list<array{description: string, amount_cents: int, calculation_data: array<string, mixed>}>,
+     *     overtime_pay_cents: int
+     * }  $attendanceCalculation
+     */
+    private function storeAttendanceCalculation(
+        Payroll $payroll,
+        array $attendanceCalculation,
+        PayrollCalculationService $calculations,
+    ): void {
+        foreach ($attendanceCalculation['deductions'] as $deduction) {
+            $this->storeDetail(
+                $payroll,
+                'attendance_deduction',
+                $deduction['description'],
+                $deduction['amount_cents'],
+                $calculations,
+                $deduction['calculation_data'],
+            );
+        }
+
+        $this->storeDetail(
+            $payroll,
+            'earning',
+            'Approved overtime pay',
+            $attendanceCalculation['overtime_pay_cents'],
+            $calculations,
+            [
+                'minutes' => $attendanceCalculation['summary']['overtime_minutes'],
+                'lines' => $attendanceCalculation['summary']['overtime_lines'],
+            ],
+        );
+
+        $payroll->details()->create([
+            'component_type' => 'attendance_summary',
+            'description' => 'Attendance summary',
+            'amount' => '0.00',
+            'calculation_data' => $attendanceCalculation['summary'],
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $calculationData
      */
     private function storeDetail(
         Payroll $payroll,

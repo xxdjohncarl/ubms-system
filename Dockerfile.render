@@ -52,6 +52,10 @@ RUN sed -ri 's!/var/www/html!/app/public!g' /etc/apache2/sites-available/000-def
         'opcache.validate_timestamps=0' \
         'opcache.save_comments=1' \
         > /usr/local/etc/php/conf.d/opcache-performance.ini \
+    && printf '%s\n' \
+        'upload_max_filesize=10M' \
+        'post_max_size=64M' \
+        > /usr/local/etc/php/conf.d/upload-limits.ini \
     && chown -R www-data:www-data bootstrap/cache storage \
     && chmod +x /usr/local/bin/render-entrypoint.sh
 
