@@ -29,6 +29,7 @@
                 <div><dt>Customer</dt><dd>{{ $job->customer->name }}</dd></div>
                 <div><dt>Contact</dt><dd>{{ $job->customer_contact ?? '—' }}</dd></div>
                 @if ($job->job_type === 'installation')
+                    <div><dt>Installation type</dt><dd>{{ str($job->installation_category)->replace('_', ' ')->title() }}</dd></div>
                     <div><dt>Installation address</dt><dd>{{ $job->installation_address }}</dd></div>
                     <div><dt>Scheduled</dt><dd>{{ $job->scheduled_at?->setTimezone(config('app.business_timezone'))->format('M j, Y g:i A') ?? '—' }}</dd></div>
                     <div><dt>Installation notes</dt><dd>{{ $job->service_notes ?: '—' }}</dd></div>

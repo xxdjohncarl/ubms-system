@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'service_price',
     'expected_completion_at',
     'installation_address',
+    'installation_category',
     'scheduled_at',
     'status',
     'payment_status',

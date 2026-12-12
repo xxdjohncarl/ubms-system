@@ -518,6 +518,7 @@ class ServiceJobWorkflowTest extends TestCase
 
         $this->actingAs($cashier)->post(route('services.store'), [
             'job_type' => 'installation',
+            'installation_category' => 'tv_box',
             'customer_id' => $customer->id,
             'service_price' => '500.00',
             'scheduled_at' => $scheduledAt->format('Y-m-d\TH:i'),
@@ -525,6 +526,7 @@ class ServiceJobWorkflowTest extends TestCase
 
         $job = ServiceJob::query()->where('job_type', 'installation')->firstOrFail();
         $this->assertSame('Installation', $job->device_type);
+        $this->assertSame('tv_box', $job->installation_category);
         $this->assertSame('18 Example Street, Manila', $job->installation_address);
         $this->assertSame(
             $scheduledAt->format('Y-m-d H:i'),

@@ -137,6 +137,7 @@ class ServiceJobController extends Controller
             'service_price' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
             'expected_completion_at' => ['exclude_unless:job_type,repair', 'nullable', 'date', 'after_or_equal:today'],
             'installation_address' => ['exclude_unless:job_type,installation', 'nullable', 'string', 'max:5000'],
+            'installation_category' => ['exclude_unless:job_type,installation', 'required', 'string', 'in:tv_box,solar,security_system,general,other'],
             'scheduled_at' => ['exclude_unless:job_type,installation', 'required', 'date'],
             'installation_notes' => ['exclude_unless:job_type,installation', 'nullable', 'string', 'max:5000'],
         ]);
@@ -206,6 +207,9 @@ class ServiceJobController extends Controller
                 'expected_completion_at' => $validated['expected_completion_at'] ?? null,
                 'installation_address' => $validated['job_type'] === 'installation'
                     ? $installationAddress
+                    : null,
+                'installation_category' => $validated['job_type'] === 'installation'
+                    ? $validated['installation_category']
                     : null,
                 'scheduled_at' => $scheduledAt,
                 'service_notes' => $validated['installation_notes'] ?? null,

@@ -81,6 +81,7 @@
                             <td><span class="status-badge {{ $job->job_type === 'installation' ? 'status-pending' : 'status-inactive' }}">{{ str($job->job_type)->title() }}</span></td>
                             <td>
                                 @if ($job->job_type === 'installation')
+                                    {{ str($job->installation_category)->replace('_', ' ')->title() }}
                                     {{ $job->installation_address }}
                                     <small>{{ $job->scheduled_at?->setTimezone(config('app.business_timezone'))->format('M j, Y g:i A') ?? 'Not scheduled' }}</small>
                                 @else

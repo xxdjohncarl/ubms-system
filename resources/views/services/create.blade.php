@@ -63,6 +63,16 @@
                 <label class="form-field"><span>Expected completion</span><input name="expected_completion_at" type="date" min="{{ now(config('app.business_timezone'))->toDateString() }}" value="{{ old('expected_completion_at') }}"></label>
             </div>
             <div class="service-form-grid service-full-field" id="installation-fields" hidden>
+                <label class="form-field"><span>Installation type</span>
+                    <select name="installation_category" id="installation-category">
+                        <option value="">Choose installation type</option>
+                        <option value="tv_box" @selected(old('installation_category') === 'tv_box')>TV box / cable</option>
+                        <option value="solar" @selected(old('installation_category') === 'solar')>Solar</option>
+                        <option value="security_system" @selected(old('installation_category') === 'security_system')>Security system</option>
+                        <option value="general" @selected(old('installation_category') === 'general')>General installation</option>
+                        <option value="other" @selected(old('installation_category') === 'other')>Other</option>
+                    </select>
+                </label>
                 <label class="form-field service-full-field"><span>Installation address</span><textarea name="installation_address" id="installation-address" rows="2" maxlength="5000">{{ old('installation_address') }}</textarea></label>
                 <label class="form-field"><span>Scheduled date and time</span><input name="scheduled_at" type="datetime-local" min="{{ now(config('app.business_timezone'))->format('Y-m-d\TH:i') }}" value="{{ old('scheduled_at') }}"></label>
                 <label class="form-field service-full-field"><span>Installation notes</span><textarea name="installation_notes" rows="3" maxlength="5000">{{ old('installation_notes') }}</textarea></label>
@@ -135,7 +145,7 @@
             input.dataset.required = 'true';
             input.required = true;
         });
-        installationFields.querySelectorAll('textarea[name="installation_address"], input[name="scheduled_at"]')
+        installationFields.querySelectorAll('textarea[name="installation_address"], input[name="scheduled_at"], select[name="installation_category"]')
             .forEach((input) => {
                 input.dataset.required = 'true';
             });
