@@ -18,58 +18,58 @@
             </a>
             <div class="sidebar-caption">WORKSPACE</div>
             <nav class="side-nav" aria-label="Main navigation">
-                <a class="side-link {{ request()->routeIs('dashboard') ? 'is-active' : '' }}" href="{{ route('dashboard') }}" @if (request()->routeIs('dashboard')) aria-current="page" @endif><span class="nav-icon">▦</span>Dashboard</a>
+                <a class="side-link {{ request()->routeIs('dashboard') ? 'is-active' : '' }}" href="{{ route('dashboard') }}" @if (request()->routeIs('dashboard')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">▦</span><span class="side-link-label">Dashboard</span></a>
                 @if (auth()->user()->hasPermission('inventory.view'))
-                    <a class="side-link {{ request()->routeIs('inventory.products.*') ? 'is-active' : '' }}" href="{{ route('inventory.products.index') }}" @if (request()->routeIs('inventory.products.*')) aria-current="page" @endif><span class="nav-icon">⬡</span>Inventory</a>
+                    <a class="side-link {{ request()->routeIs('inventory.products.*') ? 'is-active' : '' }}" href="{{ route('inventory.products.index') }}" @if (request()->routeIs('inventory.products.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">⬡</span><span class="side-link-label">Inventory</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('purchasing.view'))
-                    <a class="side-link {{ request()->routeIs('purchasing.*') ? 'is-active' : '' }}" href="{{ route('purchasing.orders.index') }}" @if (request()->routeIs('purchasing.*')) aria-current="page" @endif><span class="nav-icon">▣</span>Purchasing</a>
+                    <a class="side-link {{ request()->routeIs('purchasing.*') ? 'is-active' : '' }}" href="{{ route('purchasing.orders.index') }}" @if (request()->routeIs('purchasing.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">▣</span><span class="side-link-label">Purchasing</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('sales.view'))
-                    <a class="side-link {{ request()->routeIs('sales.*') ? 'is-active' : '' }}" href="{{ route('sales.index') }}" @if (request()->routeIs('sales.*')) aria-current="page" @endif><span class="nav-icon">🛒</span>Sales &amp; POS</a>
+                    <a class="side-link {{ request()->routeIs('sales.*') ? 'is-active' : '' }}" href="{{ route('sales.index') }}" @if (request()->routeIs('sales.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">🛒</span><span class="side-link-label">Sales &amp; POS</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('services.view'))
-                    <a class="side-link {{ request()->routeIs('services.*') ? 'is-active' : '' }}" href="{{ route('services.index') }}" @if (request()->routeIs('services.*')) aria-current="page" @endif><span class="nav-icon">⚙</span>Service jobs</a>
+                    <a class="side-link {{ request()->routeIs('services.*') ? 'is-active' : '' }}" href="{{ route('services.index') }}" @if (request()->routeIs('services.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">⚙</span><span class="side-link-label">Service jobs</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('customers.manage'))
-                    <a class="side-link {{ request()->routeIs('customers.*') ? 'is-active' : '' }}" href="{{ route('customers.index') }}" @if (request()->routeIs('customers.*')) aria-current="page" @endif><span class="nav-icon">♧</span>Customers</a>
+                    <a class="side-link {{ request()->routeIs('customers.*') ? 'is-active' : '' }}" href="{{ route('customers.index') }}" @if (request()->routeIs('customers.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">♧</span><span class="side-link-label">Customers</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('employees.view'))
-                    <a class="side-link {{ request()->routeIs('employees.*') ? 'is-active' : '' }}" href="{{ route('employees.index') }}" @if (request()->routeIs('employees.*')) aria-current="page" @endif><span class="nav-icon">♙</span>Employees &amp; HR</a>
+                    <a class="side-link {{ request()->routeIs('employees.*') ? 'is-active' : '' }}" href="{{ route('employees.index') }}" @if (request()->routeIs('employees.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">♙</span><span class="side-link-label">Employees &amp; HR</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('attendance.view'))
-                    <a class="side-link {{ request()->routeIs('attendance.*') ? 'is-active' : '' }}" href="{{ route('attendance.index') }}" @if (request()->routeIs('attendance.*')) aria-current="page" @endif><span class="nav-icon">◷</span>Attendance</a>
+                    <a class="side-link {{ request()->routeIs('attendance.*') ? 'is-active' : '' }}" href="{{ route('attendance.index') }}" @if (request()->routeIs('attendance.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">◷</span><span class="side-link-label">Attendance</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('payroll.view'))
-                    <a class="side-link {{ request()->routeIs('payroll.*') ? 'is-active' : '' }}" href="{{ route('payroll.index') }}" @if (request()->routeIs('payroll.*')) aria-current="page" @endif><span class="nav-icon">₱</span>Payroll</a>
+                    <a class="side-link {{ request()->routeIs('payroll.*') ? 'is-active' : '' }}" href="{{ route('payroll.index') }}" @if (request()->routeIs('payroll.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">₱</span><span class="side-link-label">Payroll</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('leave.request') || auth()->user()->hasPermission('leave.manage') || auth()->user()->managedEmployees()->exists())
-                    <a class="side-link {{ request()->routeIs('leave.*') ? 'is-active' : '' }}" href="{{ route('leave.index') }}" @if (request()->routeIs('leave.*')) aria-current="page" @endif><span class="nav-icon">▣</span>Leave</a>
+                    <a class="side-link {{ request()->routeIs('leave.*') ? 'is-active' : '' }}" href="{{ route('leave.index') }}" @if (request()->routeIs('leave.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">▣</span><span class="side-link-label">Leave</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('reports.view'))
-                    <a class="side-link {{ request()->routeIs('reports.*') ? 'is-active' : '' }}" href="{{ route('reports.sales') }}" @if (request()->routeIs('reports.*')) aria-current="page" @endif><span class="nav-icon">▤</span>Sales report</a>
+                    <a class="side-link {{ request()->routeIs('reports.*') ? 'is-active' : '' }}" href="{{ route('reports.sales') }}" @if (request()->routeIs('reports.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">▤</span><span class="side-link-label">Sales report</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('finance.view'))
                     <details class="finance-nav-group" @if (request()->routeIs('finance.*')) open @endif>
                         <summary class="side-link {{ request()->routeIs('finance.*') ? 'is-active' : '' }}">
-                            <span class="nav-icon">₱</span>Finance<span class="finance-nav-chevron" aria-hidden="true">⌄</span>
+                            <span class="nav-icon" aria-hidden="true">₱</span><span class="side-link-label">Finance</span><span class="finance-nav-chevron" aria-hidden="true"></span>
                         </summary>
-                        <div class="finance-subnav">
-                            <a class="side-sublink {{ request()->routeIs('finance.overview') ? 'is-active' : '' }}" href="{{ route('finance.overview') }}" @if (request()->routeIs('finance.overview')) aria-current="page" @endif>Overview</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.sales-revenue') ? 'is-active' : '' }}" href="{{ route('finance.sales-revenue') }}" @if (request()->routeIs('finance.sales-revenue')) aria-current="page" @endif>Sales Revenue</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.purchases-payables') ? 'is-active' : '' }}" href="{{ route('finance.purchases-payables') }}" @if (request()->routeIs('finance.purchases-payables')) aria-current="page" @endif>Purchases &amp; Supplier Payables</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.expenses*') ? 'is-active' : '' }}" href="{{ route('finance.expenses') }}" @if (request()->routeIs('finance.expenses*')) aria-current="page" @endif>Expenses</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.refunds') ? 'is-active' : '' }}" href="{{ route('finance.refunds') }}" @if (request()->routeIs('finance.refunds')) aria-current="page" @endif>Refunds</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.payments') ? 'is-active' : '' }}" href="{{ route('finance.payments') }}" @if (request()->routeIs('finance.payments')) aria-current="page" @endif>Payments</a>
-                            <a class="side-sublink {{ request()->routeIs('finance.reports') ? 'is-active' : '' }}" href="{{ route('finance.reports') }}" @if (request()->routeIs('finance.reports')) aria-current="page" @endif>Reports</a>
-                        </div>
+                        <nav class="finance-subnav" aria-label="Finance navigation">
+                            <a class="side-sublink {{ request()->routeIs('finance.overview') ? 'is-active' : '' }}" href="{{ route('finance.overview') }}" @if (request()->routeIs('finance.overview')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">◈</span><span class="finance-subnav-label">Overview</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.sales-revenue') ? 'is-active' : '' }}" href="{{ route('finance.sales-revenue') }}" @if (request()->routeIs('finance.sales-revenue')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">↗</span><span class="finance-subnav-label">Sales Revenue</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.purchases-payables') ? 'is-active' : '' }}" href="{{ route('finance.purchases-payables') }}" @if (request()->routeIs('finance.purchases-payables')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">▤</span><span class="finance-subnav-label">Purchases &amp; Supplier Payables</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.expenses*') ? 'is-active' : '' }}" href="{{ route('finance.expenses') }}" @if (request()->routeIs('finance.expenses*')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">−</span><span class="finance-subnav-label">Expenses</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.refunds') ? 'is-active' : '' }}" href="{{ route('finance.refunds') }}" @if (request()->routeIs('finance.refunds')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">↩</span><span class="finance-subnav-label">Refunds</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.payments') ? 'is-active' : '' }}" href="{{ route('finance.payments') }}" @if (request()->routeIs('finance.payments')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">⇄</span><span class="finance-subnav-label">Payments</span></a>
+                            <a class="side-sublink {{ request()->routeIs('finance.reports') ? 'is-active' : '' }}" href="{{ route('finance.reports') }}" @if (request()->routeIs('finance.reports')) aria-current="page" @endif><span class="finance-subnav-icon" aria-hidden="true">▥</span><span class="finance-subnav-label">Reports</span></a>
+                        </nav>
                     </details>
                 @endif
                 @if (auth()->user()->hasPermission('users.manage'))
-                    <a class="side-link {{ request()->routeIs('admin.users.*') ? 'is-active' : '' }}" href="{{ route('admin.users.index') }}" @if (request()->routeIs('admin.users.*')) aria-current="page" @endif><span class="nav-icon">♙</span>User administration</a>
+                    <a class="side-link {{ request()->routeIs('admin.users.*') ? 'is-active' : '' }}" href="{{ route('admin.users.index') }}" @if (request()->routeIs('admin.users.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">♙</span><span class="side-link-label">User administration</span></a>
                 @endif
                 @if (auth()->user()->hasPermission('settings.manage'))
-                    <a class="side-link {{ request()->routeIs('admin.settings.*') ? 'is-active' : '' }}" href="{{ route('admin.settings.index') }}" @if (request()->routeIs('admin.settings.*')) aria-current="page" @endif><span class="nav-icon">⚙</span>System settings</a>
+                    <a class="side-link {{ request()->routeIs('admin.settings.*') ? 'is-active' : '' }}" href="{{ route('admin.settings.index') }}" @if (request()->routeIs('admin.settings.*')) aria-current="page" @endif><span class="nav-icon" aria-hidden="true">⚙</span><span class="side-link-label">System settings</span></a>
                 @endif
             </nav>
             <div class="sidebar-bottom">
@@ -80,7 +80,7 @@
                 </div>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button class="side-link logout-link" type="submit"><span class="nav-icon">↪</span>Sign out</button>
+                    <button class="side-link logout-link" type="submit"><span class="nav-icon" aria-hidden="true">↪</span><span class="side-link-label">Sign out</span></button>
                 </form>
                 <small class="sidebar-version">High-End Retail © {{ now()->year }}</small>
             </div>

@@ -123,6 +123,39 @@ class FinanceModuleTest extends TestCase
             ->assertSee('Coming soon');
     }
 
+    public function test_finance_sidebar_lists_separate_links_with_icons_in_the_expected_order(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+        $financeLinks = [
+            'finance.overview' => 'Overview',
+            'finance.sales-revenue' => 'Sales Revenue',
+            'finance.purchases-payables' => 'Purchases & Supplier Payables',
+            'finance.expenses' => 'Expenses',
+            'finance.refunds' => 'Refunds',
+            'finance.payments' => 'Payments',
+            'finance.reports' => 'Reports',
+        ];
+
+        $response = $this->actingAs($administrator)->get(route('dashboard'))->assertOk();
+        $html = (string) $response->getContent();
+        $positions = [];
+
+        foreach ($financeLinks as $routeName => $label) {
+            $response->assertSee('href="'.route($routeName).'"', false);
+            $response->assertSee($label);
+            $position = strpos($html, '<span class="finance-subnav-label">'.e($label).'</span>');
+            $positions[] = $position;
+        }
+
+        $sortedPositions = $positions;
+        sort($sortedPositions);
+
+        $this->assertSame(7, count(array_filter($positions, 'is_int')));
+        $this->assertSame($sortedPositions, $positions);
+        $this->assertSame(7, substr_count($html, 'class="finance-subnav-icon"'));
+        $response->assertSee('<details class="finance-nav-group"', false);
+    }
+
     public function test_cashier_cannot_see_or_open_finance_pages_or_create_expenses(): void
     {
         $cashier = $this->userWithRole('cashier');
