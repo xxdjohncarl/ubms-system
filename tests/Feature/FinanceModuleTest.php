@@ -151,6 +151,52 @@ class FinanceModuleTest extends TestCase
         $this->assertDatabaseCount('expenses', 0);
     }
 
+    public function test_hr_staff_can_view_finance_but_cannot_manage_expenses(): void
+    {
+        $hrStaff = $this->userWithRole('hr_staff');
+
+        $this->actingAs($hrStaff)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Finance');
+
+        $this->get(route('finance.overview'))->assertOk();
+        $this->get(route('finance.expenses.create'))->assertForbidden();
+        $this->post(route('finance.expenses.store'), [
+            'category' => 'Utilities',
+            'description' => 'Unauthorized HR expense',
+            'amount' => '25.00',
+            'incurred_on' => '2026-03-10',
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('expenses', 0);
+    }
+
+    public function test_finance_permission_migration_adds_grants_without_replacing_other_permissions(): void
+    {
+        $administrator = $this->userWithRole('administrator');
+        $hrStaff = $this->userWithRole('hr_staff');
+        $financePermissionIds = Permission::query()
+            ->whereIn('name', ['finance.view', 'finance.manage'])
+            ->pluck('id');
+        $administratorRole = Role::query()->where('name', 'administrator')->firstOrFail();
+        $hrRole = Role::query()->where('name', 'hr_staff')->firstOrFail();
+
+        $administratorRole->permissions()->detach($financePermissionIds);
+        $hrRole->permissions()->detach($financePermissionIds);
+
+        $migration = require database_path(
+            'migrations/2026_12_12_022621_add_finance_permissions_to_administrator_and_hr_staff.php',
+        );
+        $migration->up();
+        $migration->up();
+
+        $this->assertTrue($administrator->fresh()->hasPermission('finance.view'));
+        $this->assertTrue($administrator->fresh()->hasPermission('finance.manage'));
+        $this->assertTrue($hrStaff->fresh()->hasPermission('finance.view'));
+        $this->assertFalse($hrStaff->fresh()->hasPermission('finance.manage'));
+        $this->assertTrue($hrRole->fresh()->permissions->contains('name', 'payroll.view'));
+    }
+
     public function test_finance_viewer_cannot_manage_expenses(): void
     {
         $financeRole = Role::query()->create([

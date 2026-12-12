@@ -94,6 +94,7 @@ class RolePermissionSeeder extends Seeder
                 'payroll.view',
                 'payroll.manage',
                 'reports.view',
+                'finance.view',
             ]),
         ];
 
